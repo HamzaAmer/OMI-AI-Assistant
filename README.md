@@ -1,0 +1,76 @@
+# JARVIS
+
+**Current phase: PHASE 0 — COMPLETE**
+
+**Foundation Architecture: v1.0 — FROZEN** (2026-10-08, see [ADR-0001](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md) and the [baseline manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md)).
+
+**RFC-0001: ACCEPTED — FROZEN.**
+
+**Application implementation: NOT STARTED.**
+
+Frozen means the Foundation decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
+
+## What JARVIS is
+
+A long-term **Personal Intelligence and Agent Operating Platform**. It coordinates goals, tasks, events, memory, specialized agents, capabilities, external systems, policies and automation. The user always retains ultimate authority. JARVIS is intelligent as a system; the Core does not need to be intelligent.
+
+## What JARVIS is not
+
+- Not a chatbot, and not a wrapper around one LLM.
+- Not a monolithic "super agent".
+- Not a trading application.
+- Not a loose collection of agents without shared governance.
+
+Chat, voice, UI and CLI are *interfaces to* JARVIS, not JARVIS itself.
+
+## Engineering lifecycle
+
+RFC → Architecture Review → Implementation → Validation → Documentation → Freeze
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `docs/vision/` | [JARVIS-VISION-v0.1](docs/vision/JARVIS-VISION-v0.1.md) |
+| `docs/architecture/` | [System boundaries](docs/architecture/SYSTEM-BOUNDARIES.md), [platform layers](docs/architecture/PLATFORM-LAYERS.md), [authority model](docs/architecture/AUTHORITY-MODEL.md), [policy governance](docs/architecture/POLICY-GOVERNANCE.md), [component taxonomy](docs/architecture/COMPONENT-TAXONOMY.md), [task model](docs/architecture/TASK-MODEL.md), [task ownership](docs/architecture/TASK-OWNERSHIP.md), [capability execution model](docs/architecture/CAPABILITY-EXECUTION-MODEL.md), [execution semantics](docs/architecture/EXECUTION-SEMANTICS.md), [delegated execution](docs/architecture/DELEGATED-EXECUTION.md), [audit model](docs/architecture/AUDIT-MODEL.md), [automation model](docs/architecture/AUTOMATION-MODEL.md), [glossary](docs/architecture/GLOSSARY.md) |
+| `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN) |
+| `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md); future recorded decisions |
+| `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` `tests/` | Reserved, intentionally empty |
+
+## Architectural decisions
+
+### FROZEN — Foundation Architecture v1.0
+
+There are no provisional Foundation decisions. The frozen decisions are:
+
+- Layered platform: Core/Kernel, Trusted Platform Services (Task, Policy, Orchestration, Memory, Audit, Scheduler, Runtime Supervisor), Infrastructure Services, Intelligence Layer, Execution Layer (including the Capability Runtime). The Core is not the "brain" and does not persist Task records.
+- Intelligence may request actions; it may not bypass execution policy to perform privileged side effects.
+- Authority is deny-by-default; the Policy Engine decides (PDP) and the Capability Runtime enforces (PEP). Protected actions fail closed when no valid decision or verifiable authority exists.
+- Capabilities carry a baseline classification; runtime policy may only make it stricter.
+- The Primary Human Authority Principal owns policy authority; Agents may propose, not activate. Delegation chaining is denied by default.
+- The platform owns Tasks (Task Service is the system of record); a Task has at most one Primary Task Executor at a time.
+- Planner ≠ Orchestrator.
+- Least-intelligent-component preference: Function → Capability → Workflow → Agent.
+- No universal exactly-once claim; revocation is prospective; compensation is not rollback.
+- Autonomous external engines run under Delegated Execution Sessions with Authority Leases, gated until lease enforcement is proven, with an explicit Expiry Disposition Policy.
+- No hidden emergency bypass; emergency control only as an explicit governed Capability.
+- Audit is part of the protected execution contract: a normal protected action does not begin without durable Audit Intent (DENY or PAUSE), authority and auditability are independent requirements, and only a narrow Safety-Reducing Emergency Action exception exists (with an Audit Gap Incident when no durable audit persistence was available).
+- Audit, application logs, telemetry, Memory and Task Context are distinct. Audit History belongs to the Audit Service, not Memory; governed Audit-Derived Memory may be projected but is never authoritative.
+- Automations are not Tasks.
+- v1 is designed around one primary human authority principal per deployment, without precluding more.
+
+## Gold Dash relationship
+
+Gold Dash is a completed, architecturally frozen **External Specialized Trading Engine**, currently running on Demo. It is not part of this repository and is not modified or imported by it, and it is not assumed to support Authority Lease. Future boundary: `JARVIS → Delegated Authority → Trading Contract → Gold Dash Adapter → Gold Dash`. Nothing of it is implemented or scheduled. See [DELEGATED-EXECUTION](docs/architecture/DELEGATED-EXECUTION.md).
+
+## Development rules
+
+- No implementation before its RFC passes architecture review. Frozen Foundation decisions change only through a new RFC or an explicit superseding decision.
+- No language, framework, database, message broker, orchestration product, AI framework, LLM provider, embedding system or cloud platform is chosen without a recorded decision in `docs/decisions/`.
+- Source directories stay empty until a phase authorizes code.
+- Do not copy or import Gold Dash code.
+- Architectural contradictions are listed for review, not silently resolved.
+
+## Next milestone
+
+**PHASE 1 — CORE ARCHITECTURE.** Phase 1 must begin with architecture/RFC work before any application implementation. No Phase 1 technology has been selected.
