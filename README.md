@@ -1,14 +1,20 @@
 # JARVIS
 
-**Current phase: PHASE 0 — COMPLETE**
+**Current milestone: PHASE 1 — CORE ARCHITECTURE COMPLETE**
 
 **Foundation Architecture: v1.0 — FROZEN** (2026-10-08, see [ADR-0001](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md) and the [baseline manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md)).
 
+**Core Architecture: v1.0 — FROZEN** (2026-10-09, see [ADR-0002](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md) and the [baseline manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md)).
+
 **RFC-0001: ACCEPTED — FROZEN.**
+
+**RFC-0002: ACCEPTED — FROZEN.**
 
 **Application implementation: NOT STARTED.**
 
-Frozen means the Foundation decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
+Frozen means the frozen decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
+
+Freeze manifests are historical snapshot manifests tied to their Git tags (`foundation-v1.0`, `core-architecture-v1.0`). Living project-index files such as this README may evolve in later commits without rewriting historical manifests.
 
 ## What JARVIS is
 
@@ -32,9 +38,9 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 | Path | Purpose |
 |---|---|
 | `docs/vision/` | [JARVIS-VISION-v0.1](docs/vision/JARVIS-VISION-v0.1.md) |
-| `docs/architecture/` | [System boundaries](docs/architecture/SYSTEM-BOUNDARIES.md), [platform layers](docs/architecture/PLATFORM-LAYERS.md), [authority model](docs/architecture/AUTHORITY-MODEL.md), [policy governance](docs/architecture/POLICY-GOVERNANCE.md), [component taxonomy](docs/architecture/COMPONENT-TAXONOMY.md), [task model](docs/architecture/TASK-MODEL.md), [task ownership](docs/architecture/TASK-OWNERSHIP.md), [capability execution model](docs/architecture/CAPABILITY-EXECUTION-MODEL.md), [execution semantics](docs/architecture/EXECUTION-SEMANTICS.md), [delegated execution](docs/architecture/DELEGATED-EXECUTION.md), [audit model](docs/architecture/AUDIT-MODEL.md), [automation model](docs/architecture/AUTOMATION-MODEL.md), [glossary](docs/architecture/GLOSSARY.md) |
-| `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN) |
-| `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md); future recorded decisions |
+| `docs/architecture/` | [System boundaries](docs/architecture/SYSTEM-BOUNDARIES.md), [platform layers](docs/architecture/PLATFORM-LAYERS.md), [authority model](docs/architecture/AUTHORITY-MODEL.md), [policy governance](docs/architecture/POLICY-GOVERNANCE.md), [component taxonomy](docs/architecture/COMPONENT-TAXONOMY.md), [task model](docs/architecture/TASK-MODEL.md), [task ownership](docs/architecture/TASK-OWNERSHIP.md), [capability execution model](docs/architecture/CAPABILITY-EXECUTION-MODEL.md), [execution semantics](docs/architecture/EXECUTION-SEMANTICS.md), [delegated execution](docs/architecture/DELEGATED-EXECUTION.md), [audit model](docs/architecture/AUDIT-MODEL.md), [automation model](docs/architecture/AUTOMATION-MODEL.md), [glossary](docs/architecture/GLOSSARY.md); Core: [core architecture](docs/architecture/CORE-ARCHITECTURE.md), [core task lifecycle](docs/architecture/CORE-TASK-LIFECYCLE.md), [core contracts](docs/architecture/CORE-CONTRACTS.md) |
+| `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN) |
+| `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md); future recorded decisions |
 | `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` `tests/` | Reserved, intentionally empty |
 
 ## Architectural decisions
@@ -59,6 +65,15 @@ There are no provisional Foundation decisions. The frozen decisions are:
 - Automations are not Tasks.
 - v1 is designed around one primary human authority principal per deployment, without precluding more.
 
+### FROZEN — Core Architecture v1.0
+
+- Core is the smallest stable kernel of canonical semantics; it depends on no service, Agent or domain implementation, and dependencies point toward Core contracts.
+- Eight Task states (CREATED, READY, RUNNING, WAITING, PAUSED, SUCCEEDED, FAILED, CANCELLED); terminal Tasks do not resurrect; one Primary Task Executor only while RUNNING.
+- Task → Task Execution Attempt → Operation → Operation Attempt, with four distinct identities; operation retries may stay inside one Task Execution Attempt.
+- An Unknown Outcome blocks unsafe retry and moves the Task to WAITING for Outcome Reconciliation.
+- Scheduler (temporal triggers) and Orchestration Service (execution coordination) remain separate; Core invariants cannot be overridden by Agent reasoning.
+- No implementation technology is selected.
+
 ## Gold Dash relationship
 
 Gold Dash is a completed, architecturally frozen **External Specialized Trading Engine**, currently running on Demo. It is not part of this repository and is not modified or imported by it, and it is not assumed to support Authority Lease. Future boundary: `JARVIS → Delegated Authority → Trading Contract → Gold Dash Adapter → Gold Dash`. Nothing of it is implemented or scheduled. See [DELEGATED-EXECUTION](docs/architecture/DELEGATED-EXECUTION.md).
@@ -73,4 +88,4 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 ## Next milestone
 
-**PHASE 1 — CORE ARCHITECTURE.** Phase 1 must begin with architecture/RFC work before any application implementation. No Phase 1 technology has been selected.
+**PHASE 1B — CORE IMPLEMENTATION DESIGN.** Design work comes before any application implementation. No technology has been selected.
