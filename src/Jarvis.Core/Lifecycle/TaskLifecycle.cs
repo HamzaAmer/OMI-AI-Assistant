@@ -1,4 +1,5 @@
 using Jarvis.Core.Reconciliation;
+using Jarvis.Core.Facts;
 using Jarvis.Core.Identity;
 
 namespace Jarvis.Core.Lifecycle;
@@ -103,7 +104,8 @@ public static class TaskLifecycle
         }
 
         // Timestamp presence was verified by CheckContext, so it is present here.
-        return new TransitionAccepted(from, target, BuildResult(current, from, target, ctx), ctx.Timestamp!.Value);
+        var result = BuildResult(current, from, target, ctx);
+        return new TransitionAccepted(from, target, result, ctx.Timestamp!.Value, BuildFacts(current, from, target, ctx, result));
     }
 
     private static TransitionRejected Reject(ViolationCategory category, string rule) =>
@@ -232,7 +234,7 @@ public static class TaskLifecycle
         {
             violations.Add(new Violation(ViolationCategory.ExecutorAttemptRuleViolation, "enter.attempt.missing"));
         }
-        else if (current.EndedAttempts.Contains(ctx.NewExecutionAttemptId))
+        else if (current.EndedAttempts.Any(ended => ended.Id.Equals(ctx.NewExecutionAttemptId)))
         {
             violations.Add(new Violation(ViolationCategory.ExecutorAttemptRuleViolation, "enter.attempt.duplicate"));
         }
@@ -311,11 +313,52 @@ public static class TaskLifecycle
         }
     }
 
+    /// <summary>Creates a new Task in CREATED and the fact that it was created. The identity and time are supplied.</summary>
+    public static CreatedTask Create(TaskId id, Timestamp createdAt)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        return new CreatedTask(TaskSnapshot.NewTask(id), new TaskCreated(id, createdAt));
+    }
+
+    /// <summary>
+    /// The Core facts of an accepted transition, in a fixed order: the ended attempt (and its handoff), the state change,
+    /// the started attempt, then the control action.
+    /// </summary>
+    private static List<CoreFact> BuildFacts(TaskSnapshot current, TaskState from, TaskState to, TransitionContext ctx, TaskSnapshot result)
+    {
+        var at = ctx.Timestamp!.Value;
+        var id = current.Id;
+        var facts = new List<CoreFact>();
+
+        if (ReferenceEquals(from, Running))
+        {
+            facts.Add(new ExecutionAttemptEnded(id, at, current.ActiveAttempt!, ctx.AttemptTermination!));
+            if (ReferenceEquals(ctx.AttemptTermination, AttemptTerminationReason.Handoff))
+            {
+                facts.Add(new ExecutorHandoffRecorded(id, at, current.ActiveAttempt!, ctx.HandoffRecord!));
+            }
+        }
+
+        facts.Add(new TaskStateChanged(id, at, from, to, result.WaitReason, ctx.Cause));
+
+        if (ReferenceEquals(to, Running))
+        {
+            facts.Add(new ExecutionAttemptStarted(id, at, ctx.NewExecutionAttemptId!, ctx.Executor!));
+        }
+
+        if (ControlCommandFor(from, to) is { } command)
+        {
+            facts.Add(new ControlActionAccepted(id, at, command));
+        }
+
+        return facts;
+    }
+
     private static TaskSnapshot BuildResult(TaskSnapshot current, TaskState from, TaskState to, TransitionContext ctx)
     {
         // Leaving RUNNING always ends the active attempt and releases the executor.
         var ended = ReferenceEquals(from, Running)
-            ? [.. current.EndedAttempts, current.ActiveAttempt!]
+            ? [.. current.EndedAttempts, new EndedExecutionAttempt(current.ActiveAttempt!, ctx.AttemptTermination!)]
             : current.EndedAttempts;
 
         if (ReferenceEquals(to, Running))

@@ -32,13 +32,13 @@ public sealed class ImmutabilityAndForgeryTests
     [Fact]
     public void A_snapshot_copies_the_ended_attempts_it_is_given()
     {
-        var source = new List<ExecutionAttemptId> { Fixtures.Attempt("a-1") };
+        var source = new List<EndedExecutionAttempt> { Fixtures.Ended("a-1") };
         var snapshot = new TaskSnapshot(Fixtures.TaskIdentity, TaskState.Ready, null, null, null, source);
 
-        source.Add(Fixtures.Attempt("a-2"));
+        source.Add(Fixtures.Ended("a-2"));
         source.Clear();
 
-        Assert.Equal([Fixtures.Attempt("a-1")], snapshot.EndedAttempts.ToArray());
+        Assert.Equal([Fixtures.Ended("a-1")], snapshot.EndedAttempts.ToArray());
     }
 
     [Fact]
@@ -95,21 +95,21 @@ public sealed class ImmutabilityAndForgeryTests
     [Fact]
     public void Snapshot_equality_considers_every_field()
     {
-        var baseline = new TaskSnapshot(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Attempt("old")]);
-        var same = new TaskSnapshot(TaskId.Create("task-1"), TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Attempt("old")]);
+        var baseline = new TaskSnapshot(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Ended("old")]);
+        var same = new TaskSnapshot(TaskId.Create("task-1"), TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Ended("old")]);
 
         Assert.Equal(baseline, same);
         Assert.Equal(baseline.GetHashCode(), same.GetHashCode());
 
         TaskSnapshot[] different =
         [
-            new(TaskId.Create("other"), TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Attempt("old")]),
-            new(Fixtures.TaskIdentity, TaskState.Ready, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Attempt("old")]),
-            new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("z"), Fixtures.Attempt("a"), [Fixtures.Attempt("old")]),
-            new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("z"), [Fixtures.Attempt("old")]),
-            new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Attempt("older")]),
+            new(TaskId.Create("other"), TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Ended("old")]),
+            new(Fixtures.TaskIdentity, TaskState.Ready, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Ended("old")]),
+            new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("z"), Fixtures.Attempt("a"), [Fixtures.Ended("old")]),
+            new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("z"), [Fixtures.Ended("old")]),
+            new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), [Fixtures.Ended("older")]),
             new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor("e"), Fixtures.Attempt("a"), null),
-            new(Fixtures.TaskIdentity, TaskState.Waiting, WaitReason.Dependency, null, null, [Fixtures.Attempt("old")]),
+            new(Fixtures.TaskIdentity, TaskState.Waiting, WaitReason.Dependency, null, null, [Fixtures.Ended("old")]),
         ];
 
         Assert.All(different, other => Assert.NotEqual(baseline, other));

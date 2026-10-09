@@ -89,7 +89,8 @@ public sealed class ControlSemanticsTests
 
         // The decision carries state only: no permission, authorization outcome or policy decision.
         var decisionMembers = typeof(TransitionAccepted).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal(["From", "IsAccepted", "OccurredAt", "Result", "To"], decisionMembers);
+        // State, time and the Core facts of the change; no permission, authorization outcome or policy decision.
+        Assert.Equal(["Facts", "From", "IsAccepted", "OccurredAt", "Result", "To"], decisionMembers);
         var snapshotMembers = typeof(TaskSnapshot).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(["ActiveAttempt", "EndedAttempts", "Executor", "Id", "State", "WaitReason"], snapshotMembers);
         Assert.Same(TaskState.Running, accepted.Result.State);
@@ -121,7 +122,8 @@ public sealed class ControlSemanticsTests
         Assert.Null(accepted.Result.Executor);
         Assert.Null(accepted.Result.ActiveAttempt);
         Assert.Null(accepted.Result.WaitReason);
-        Assert.Contains(running.ActiveAttempt!, accepted.Result.EndedAttempts);
+        Assert.Contains(running.ActiveAttempt!, accepted.Result.EndedAttempts.Select(ended => ended.Id));
+        Assert.Same(AttemptTerminationReason.Paused, accepted.Result.EndedAttempts[^1].Termination);
     }
 
     [Fact]

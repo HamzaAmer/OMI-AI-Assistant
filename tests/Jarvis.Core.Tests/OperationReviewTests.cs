@@ -221,8 +221,8 @@ public sealed class OperationReviewTests
             .Select(m => m.Name)
             .Order(StringComparer.Ordinal);
 
-        // Starting, completing and reconciling are the only operations; nothing times out, expires or auto-resolves.
-        Assert.Equal(["CompleteAttempt", "RecordReconciliation", "StartAttempt"], methods);
+        // Registering, starting, completing and reconciling are the only operations; nothing times out, expires or auto-resolves.
+        Assert.Equal(["CompleteAttempt", "RecordReconciliation", "Register", "StartAttempt"], methods);
     }
 
     // ---- 4. retry across Task Execution Attempts needs only identity + explicit evidence ------

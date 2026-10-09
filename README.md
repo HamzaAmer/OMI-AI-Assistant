@@ -6,9 +6,11 @@
 
 **Core Slice 2 (contract + failure model): COMPLETE.**
 
-**Core Slice 3 (operation / operation attempt): COMPLETE.** Code is in `src/Jarvis.Core`, tests in `tests/Jarvis.Core.Tests`.
+**Core Slice 3 (operation / operation attempt): COMPLETE.**
 
-**Next slice: not yet defined.**
+**Core Slice 4 (core completion and integration): COMPLETE.** Code is in `src/Jarvis.Core`, tests in `tests/Jarvis.Core.Tests`.
+
+**Core domain implementation: COMPLETE.** Ports, application layer and infrastructure are outside Core and have not started.
 
 **Core technology: C# 14 / .NET 10 LTS** (2026-10-09, see [ADR-0004](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md) and [RFC-0004](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md)). This selects the Core's language and runtime only; Agents and other services may use other languages.
 
@@ -60,7 +62,7 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 | `docs/design/` | [Core implementation design](docs/design/CORE-IMPLEMENTATION-DESIGN.md), [core ports](docs/design/CORE-PORTS.md), [core test strategy](docs/design/CORE-TEST-STRATEGY.md) |
 | `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN), [RFC-0003 Core Implementation Design](docs/rfc/RFC-0003-CORE-IMPLEMENTATION-DESIGN.md) (ACCEPTED — FROZEN), [RFC-0004 Core Technology Selection](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md) (ACCEPTED — FROZEN) |
 | `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md), [ADR-0003 Core implementation design freeze](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md), [Core implementation design v1.0 manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md), [ADR-0004 Core technology selection](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md); future recorded decisions |
-| `Jarvis.sln`, `src/Jarvis.Core/`, `tests/Jarvis.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, operations and operation attempts, and their tests |
+| `Jarvis.sln`, `src/Jarvis.Core/`, `tests/Jarvis.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, operations and operation attempts, domain facts, and their tests |
 | `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` | Reserved placeholders, not yet used |
 
 ## Architectural decisions
@@ -124,4 +126,4 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 ## Next milestone
 
-**PHASE 2 — CORE IMPLEMENTATION.** Core Slices 1 (lifecycle), 2 (contract + failure model) and 3 (operation execution) are complete; the next slice is not yet defined. Implementation must conform to the frozen Foundation, Core Architecture, Core Implementation Design and Core Technology decisions.
+**PHASE 2 — CORE IMPLEMENTATION.** Core Slices 1–4 (lifecycle, contract + failure model, operation execution, completion and integration) are complete, so the Core domain implementation is complete. What remains is outside Core: ports, the application layer and infrastructure. Implementation must conform to the frozen Foundation, Core Architecture, Core Implementation Design and Core Technology decisions.

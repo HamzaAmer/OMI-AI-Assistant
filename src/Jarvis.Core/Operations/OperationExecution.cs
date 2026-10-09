@@ -1,3 +1,4 @@
+using Jarvis.Core.Facts;
 using Jarvis.Core.Failure;
 using Jarvis.Core.Lifecycle;
 using Jarvis.Core.Reconciliation;
@@ -13,6 +14,51 @@ namespace Jarvis.Core.Operations;
 /// </summary>
 public static class OperationExecution
 {
+    /// <summary>
+    /// Registers a new Operation (one logical Action intent) for a Task. Registering needs the Task to be RUNNING with an
+    /// active Task Execution Attempt. The Operation identity is supplied; Core creates none.
+    /// </summary>
+    public static OperationDecision Register(TaskSnapshot task, RegisterOperationContext? context)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        var ctx = context ?? RegisterOperationContext.Empty;
+
+        if (task.Validate().Count > 0)
+        {
+            return Reject(OperationViolationCategory.TaskPreconditionNotMet, "task.inconsistent");
+        }
+
+        var violations = new List<OperationViolation>();
+
+        if (ctx.OperationId is null)
+        {
+            violations.Add(new OperationViolation(OperationViolationCategory.MissingOrMalformedContext, "context.operationId.missing"));
+        }
+
+        if (ctx.RegisteredAt is null)
+        {
+            violations.Add(new OperationViolation(OperationViolationCategory.MissingOrMalformedContext, "context.registeredAt.missing"));
+        }
+
+        if (!ReferenceEquals(task.State, TaskState.Running))
+        {
+            violations.Add(new OperationViolation(OperationViolationCategory.TaskPreconditionNotMet, "task.notRunning"));
+        }
+        else if (task.ActiveAttempt is null)
+        {
+            violations.Add(new OperationViolation(OperationViolationCategory.TaskPreconditionNotMet, "task.noActiveAttempt"));
+        }
+
+        if (violations.Count > 0)
+        {
+            return new OperationRejected(violations);
+        }
+
+        var operation = Operation.Create(task.Id, ctx.OperationId!);
+        CoreFact[] facts = [new OperationRegistered(task.Id, ctx.RegisteredAt!.Value, ctx.OperationId!)];
+        return new OperationAccepted(operation, OperationChange.OperationRegistered, ctx.RegisteredAt.Value, null, facts);
+    }
+
     /// <summary>Starts a new concrete try of the Operation under the Task's active Task Execution Attempt.</summary>
     public static OperationDecision StartAttempt(Operation operation, TaskSnapshot task, StartAttemptContext? context)
     {
@@ -121,7 +167,11 @@ public static class OperationExecution
 
         var started = new ActiveOperationAttempt(ctx.NewAttemptId!, ctx.ExecutionAttemptId!, ctx.StartedAt!.Value);
         var result = new Operation(operation.TaskId, operation.Id, operation.CompletedAttempts, started, operation.Reconciliations);
-        return new OperationAccepted(result, OperationChange.AttemptStarted, ctx.StartedAt.Value, null);
+        CoreFact[] facts =
+        [
+            new OperationAttemptStarted(operation.TaskId, ctx.StartedAt.Value, operation.Id, ctx.NewAttemptId!, ctx.ExecutionAttemptId!),
+        ];
+        return new OperationAccepted(result, OperationChange.AttemptStarted, ctx.StartedAt.Value, null, facts);
     }
 
     /// <summary>
@@ -180,7 +230,16 @@ public static class OperationExecution
             ? new RequiredTaskTransition(TaskState.Running, TaskState.Waiting, WaitReason.OutcomeReconciliation)
             : null;
 
-        return new OperationAccepted(result, OperationChange.AttemptCompleted, ctx.CompletedAt.Value, required);
+        var facts = new List<CoreFact>
+        {
+            new OperationAttemptConcluded(operation.TaskId, ctx.CompletedAt.Value, operation.Id, active.Id, active.ExecutionAttemptId, ctx.Result!.Classification),
+        };
+        if (ctx.Result!.IsUnknownOutcome)
+        {
+            facts.Add(new UnknownOutcomeRecorded(operation.TaskId, ctx.CompletedAt.Value, operation.Id, active.Id));
+        }
+
+        return new OperationAccepted(result, OperationChange.AttemptCompleted, ctx.CompletedAt.Value, required, facts);
     }
 
     /// <summary>
@@ -234,7 +293,11 @@ public static class OperationExecution
         var record = new OperationReconciliation(last!.Id, ctx.Disposition!, ctx.ReconciledAt!.Value);
         var records = operation.Reconciliations.Where(existing => !existing.AttemptId.Equals(last.Id)).Append(record);
         var result = new Operation(operation.TaskId, operation.Id, operation.CompletedAttempts, null, records);
-        return new OperationAccepted(result, OperationChange.ReconciliationRecorded, ctx.ReconciledAt.Value, null);
+        CoreFact[] facts =
+        [
+            new OutcomeReconciliationRecorded(operation.TaskId, ctx.ReconciledAt.Value, operation.Id, last.Id, ctx.Disposition!.Disposition),
+        ];
+        return new OperationAccepted(result, OperationChange.ReconciliationRecorded, ctx.ReconciledAt.Value, null, facts);
     }
 
     private static OperationRejected Reject(OperationViolationCategory category, string rule) =>

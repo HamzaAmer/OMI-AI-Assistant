@@ -6,6 +6,17 @@ namespace Jarvis.Core.Operations;
 
 // Everything an Operation decision needs from outside, supplied explicitly. Core creates no identity and reads no clock.
 
+/// <summary>Context for registering a new Operation (one logical Action intent) for a RUNNING Task.</summary>
+public sealed record RegisterOperationContext
+{
+    public static RegisterOperationContext Empty { get; } = new();
+
+    /// <summary>The new Operation Identity, generated outside Core.</summary>
+    public OperationId? OperationId { get; init; }
+
+    public Timestamp? RegisteredAt { get; init; }
+}
+
 /// <summary>Context for starting an Operation Attempt.</summary>
 public sealed record StartAttemptContext
 {

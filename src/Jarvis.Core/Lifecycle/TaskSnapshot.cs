@@ -19,7 +19,7 @@ public sealed record TaskSnapshot
         WaitReason? waitReason,
         ExecutorReference? executor,
         ExecutionAttemptId? activeAttempt,
-        IEnumerable<ExecutionAttemptId>? endedAttempts)
+        IEnumerable<EndedExecutionAttempt>? endedAttempts)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(state);
@@ -28,7 +28,7 @@ public sealed record TaskSnapshot
         WaitReason = waitReason;
         Executor = executor;
         ActiveAttempt = activeAttempt;
-        EndedAttempts = endedAttempts is null ? ImmutableArray<ExecutionAttemptId>.Empty : [.. endedAttempts];
+        EndedAttempts = endedAttempts is null ? ImmutableArray<EndedExecutionAttempt>.Empty : [.. endedAttempts];
     }
 
     public TaskId Id { get; }
@@ -44,8 +44,8 @@ public sealed record TaskSnapshot
     /// <summary>Present exactly while RUNNING.</summary>
     public ExecutionAttemptId? ActiveAttempt { get; }
 
-    /// <summary>Identities of attempts that have ended, oldest first.</summary>
-    public ImmutableArray<ExecutionAttemptId> EndedAttempts { get; }
+    /// <summary>Attempts that have ended, oldest first, each with its Attempt Termination reason.</summary>
+    public ImmutableArray<EndedExecutionAttempt> EndedAttempts { get; }
 
     /// <summary>A new Task in CREATED with no executor, attempt or wait reason.</summary>
     public static TaskSnapshot NewTask(TaskId id) => new(id, TaskState.Created, null, null, null, null);
@@ -107,13 +107,25 @@ public sealed record TaskSnapshot
             violations.Add(Inconsistent("waitReason.outsideWaiting"));
         }
 
-        if (EndedAttempts.IsDefault || EndedAttempts.Distinct().Count() != EndedAttempts.Length)
+        if (EndedAttempts.IsDefault || EndedAttempts.Any(ended => ended is null || ended.Id is null))
         {
-            violations.Add(Inconsistent("attempts.ended.duplicate"));
+            violations.Add(Inconsistent("attempts.ended.malformed"));
         }
-        else if (ActiveAttempt is not null && EndedAttempts.Contains(ActiveAttempt))
+        else
         {
-            violations.Add(Inconsistent("attempt.active.alreadyEnded"));
+            if (EndedAttempts.Select(ended => ended.Id).Distinct().Count() != EndedAttempts.Length)
+            {
+                violations.Add(Inconsistent("attempts.ended.duplicate"));
+            }
+            else if (ActiveAttempt is not null && EndedAttempts.Any(ended => ended.Id.Equals(ActiveAttempt)))
+            {
+                violations.Add(Inconsistent("attempt.active.alreadyEnded"));
+            }
+
+            if (EndedAttempts.Any(ended => !AttemptTerminationReason.IsCanonical(ended.Termination)))
+            {
+                violations.Add(Inconsistent("attempts.ended.termination.undefined"));
+            }
         }
     }
 

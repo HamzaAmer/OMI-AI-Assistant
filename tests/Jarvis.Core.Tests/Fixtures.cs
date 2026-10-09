@@ -21,6 +21,10 @@ internal static class Fixtures
 
     public static ExecutionAttemptId Attempt(string value) => ExecutionAttemptId.Create(value);
 
+    /// <summary>An ended Task Execution Attempt in a Task's history (by default it ended because the attempt failed).</summary>
+    public static EndedExecutionAttempt Ended(string value, AttemptTerminationReason? termination = null) =>
+        new(Attempt(value), termination ?? AttemptTerminationReason.AttemptFailure);
+
     public static TaskState State(string name) =>
         TaskState.TryParse(name, out var state) ? state : throw new ArgumentException($"Unknown state {name}", nameof(name));
 
@@ -35,7 +39,7 @@ internal static class Fixtures
             return TaskSnapshot.NewTask(TaskIdentity);
         }
 
-        ExecutionAttemptId[] ended = [Attempt("attempt-1")];
+        EndedExecutionAttempt[] ended = [Ended("attempt-1")];
         if (ReferenceEquals(state, TaskState.Running))
         {
             return new TaskSnapshot(TaskIdentity, state, null, Executor(), Attempt("attempt-2"), ended);

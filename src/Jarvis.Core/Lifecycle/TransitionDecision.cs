@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Jarvis.Core.Facts;
 
 namespace Jarvis.Core.Lifecycle;
 
@@ -24,12 +25,13 @@ public abstract record TransitionDecision
 /// </summary>
 public sealed record TransitionAccepted : TransitionDecision
 {
-    internal TransitionAccepted(TaskState from, TaskState to, TaskSnapshot result, Timestamp occurredAt)
+    internal TransitionAccepted(TaskState from, TaskState to, TaskSnapshot result, Timestamp occurredAt, IEnumerable<CoreFact> facts)
     {
         From = from;
         To = to;
         Result = result;
         OccurredAt = occurredAt;
+        Facts = [.. facts];
     }
 
     public TaskState From { get; }
@@ -41,7 +43,20 @@ public sealed record TransitionAccepted : TransitionDecision
     /// <summary>The transition time supplied by the application layer in the explicit context.</summary>
     public Timestamp OccurredAt { get; }
 
+    /// <summary>The Core facts this change produced, in a fixed order. Core never publishes them.</summary>
+    public ImmutableArray<CoreFact> Facts { get; }
+
     public override bool IsAccepted => true;
+
+    public bool Equals(TransitionAccepted? other) =>
+        other is not null
+        && ReferenceEquals(From, other.From)
+        && ReferenceEquals(To, other.To)
+        && Result.Equals(other.Result)
+        && OccurredAt.Equals(other.OccurredAt)
+        && Facts.SequenceEqual(other.Facts);
+
+    public override int GetHashCode() => HashCode.Combine(From, To, Result, OccurredAt, Facts.Length);
 }
 
 /// <summary>The transition was refused; the input snapshot is unchanged.</summary>

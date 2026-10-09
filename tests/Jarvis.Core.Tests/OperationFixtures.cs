@@ -15,7 +15,7 @@ internal static class OpFx
 
     /// <summary>A RUNNING Task whose active Task Execution Attempt is the given identity.</summary>
     public static TaskSnapshot RunningTask(string activeAttempt = "attempt-2") =>
-        new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor(), Fixtures.Attempt(activeAttempt), [Fixtures.Attempt("ended-1")]);
+        new(Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor(), Fixtures.Attempt(activeAttempt), [Fixtures.Ended("ended-1")]);
 
     public static OperationAttemptId OpAttempt(string value) => OperationAttemptId.Create(value);
 

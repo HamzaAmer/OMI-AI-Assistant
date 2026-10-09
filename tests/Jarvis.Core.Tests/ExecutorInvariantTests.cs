@@ -80,7 +80,12 @@ public sealed class ExecutorInvariantTests
 
         Assert.Null(accepted.Result.Executor);
         Assert.Null(accepted.Result.ActiveAttempt);
-        Assert.Equal(running.EndedAttempts.Append(activeBefore).ToArray(), accepted.Result.EndedAttempts.ToArray());
+        var expectedIds = running.EndedAttempts.Select(ended => ended.Id).Append(activeBefore).ToArray();
+        Assert.Equal(expectedIds, accepted.Result.EndedAttempts.Select(ended => ended.Id).ToArray());
+
+        // The ended attempt keeps the reason it ended.
+        var context = Fixtures.ValidContext(running, target);
+        Assert.Same(context.AttemptTermination, accepted.Result.EndedAttempts[^1].Termination);
     }
 
     [Fact]
@@ -109,7 +114,7 @@ public sealed class ExecutorInvariantTests
             Fixtures.ValidContext(first, TaskState.Running) with { NewExecutionAttemptId = Fixtures.Attempt("run-1") })).Result;
         var backToReady = Fixtures.AssertAccepted(Fixtures.Decide(firstRun, TaskState.Ready,
             Fixtures.ValidContext(firstRun, TaskState.Ready))).Result;
-        Assert.Equal(new[] { Fixtures.Attempt("run-1") }, backToReady.EndedAttempts.ToArray());
+        Assert.Equal(new[] { Fixtures.Attempt("run-1") }, backToReady.EndedAttempts.Select(ended => ended.Id).ToArray());
 
         // Reusing run-1 is rejected; run-2 is accepted.
         Fixtures.AssertRejected(
@@ -121,7 +126,7 @@ public sealed class ExecutorInvariantTests
         var secondRun = Fixtures.AssertAccepted(Fixtures.Decide(backToReady, TaskState.Running,
             Fixtures.ValidContext(backToReady, TaskState.Running) with { NewExecutionAttemptId = Fixtures.Attempt("run-2") })).Result;
         Assert.Equal(Fixtures.Attempt("run-2"), secondRun.ActiveAttempt);
-        Assert.Equal(new[] { Fixtures.Attempt("run-1") }, secondRun.EndedAttempts.ToArray());
+        Assert.Equal(new[] { Fixtures.Attempt("run-1") }, secondRun.EndedAttempts.Select(ended => ended.Id).ToArray());
     }
 
     public static TheoryData<string> NonRunningStates()
@@ -183,9 +188,9 @@ public sealed class ExecutorInvariantTests
     public void An_attempt_identity_cannot_be_both_active_and_ended_or_ended_twice()
     {
         var activeAlsoEnded = new TaskSnapshot(
-            Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor(), Fixtures.Attempt("a-1"), [Fixtures.Attempt("a-1")]);
+            Fixtures.TaskIdentity, TaskState.Running, null, Fixtures.Executor(), Fixtures.Attempt("a-1"), [Fixtures.Ended("a-1")]);
         var endedTwice = new TaskSnapshot(
-            Fixtures.TaskIdentity, TaskState.Ready, null, null, null, [Fixtures.Attempt("a-1"), Fixtures.Attempt("a-1")]);
+            Fixtures.TaskIdentity, TaskState.Ready, null, null, null, [Fixtures.Ended("a-1"), Fixtures.Ended("a-1")]);
 
         Assert.Contains(activeAlsoEnded.Validate(), v => v.Rule == "attempt.active.alreadyEnded");
         Assert.Contains(endedTwice.Validate(), v => v.Rule == "attempts.ended.duplicate");

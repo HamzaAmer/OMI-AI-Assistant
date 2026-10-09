@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Jarvis.Core.Facts;
 using Jarvis.Core.Lifecycle;
 
 namespace Jarvis.Core.Operations;
@@ -9,7 +10,7 @@ public enum OperationViolationCategory
     /// <summary>Required context is missing or malformed.</summary>
     MissingOrMalformedContext,
 
-    /// <summary>The Task is not in a state that allows an attempt (not RUNNING, mismatched, or inconsistent).</summary>
+    /// <summary>The Task is not in a state that allows the request (not RUNNING, mismatched, or inconsistent).</summary>
     TaskPreconditionNotMet,
 
     /// <summary>The supplied Task Execution Attempt is not the Task's active one.</summary>
@@ -32,6 +33,9 @@ public enum OperationViolationCategory
 
     /// <summary>The supplied Operation already violates a Core invariant.</summary>
     InconsistentInputOperation,
+
+    /// <summary>The Operation and the Task it belongs to contradict each other.</summary>
+    InconsistentTaskOperation,
 }
 
 /// <summary>A structured reason for refusing an Operation decision: a category and a stable rule identifier.</summary>
@@ -40,6 +44,7 @@ public sealed record OperationViolation(OperationViolationCategory Category, str
 /// <summary>What an accepted Operation decision changed.</summary>
 public enum OperationChange
 {
+    OperationRegistered,
     AttemptStarted,
     AttemptCompleted,
     ReconciliationRecorded,
@@ -66,12 +71,18 @@ public abstract record OperationDecision
 /// <summary>The request is valid; <see cref="Result"/> is the new Operation. The Task is not touched.</summary>
 public sealed record OperationAccepted : OperationDecision
 {
-    internal OperationAccepted(Operation result, OperationChange change, Timestamp occurredAt, RequiredTaskTransition? requiredTaskTransition)
+    internal OperationAccepted(
+        Operation result,
+        OperationChange change,
+        Timestamp occurredAt,
+        RequiredTaskTransition? requiredTaskTransition,
+        IEnumerable<CoreFact> facts)
     {
         Result = result;
         Change = change;
         OccurredAt = occurredAt;
         RequiredTaskTransition = requiredTaskTransition;
+        Facts = [.. facts];
     }
 
     public Operation Result { get; }
@@ -87,7 +98,20 @@ public sealed record OperationAccepted : OperationDecision
     /// <summary>True when Outcome Reconciliation is required before this Operation can continue.</summary>
     public bool RequiresOutcomeReconciliation => RequiredTaskTransition is not null;
 
+    /// <summary>The Core facts this change produced, in a fixed order. Core never publishes them.</summary>
+    public ImmutableArray<CoreFact> Facts { get; }
+
     public override bool IsAccepted => true;
+
+    public bool Equals(OperationAccepted? other) =>
+        other is not null
+        && Result.Equals(other.Result)
+        && Change == other.Change
+        && OccurredAt.Equals(other.OccurredAt)
+        && Equals(RequiredTaskTransition, other.RequiredTaskTransition)
+        && Facts.SequenceEqual(other.Facts);
+
+    public override int GetHashCode() => HashCode.Combine(Result, Change, OccurredAt, RequiredTaskTransition, Facts.Length);
 }
 
 /// <summary>The request was refused; the Operation and the Task are unchanged.</summary>

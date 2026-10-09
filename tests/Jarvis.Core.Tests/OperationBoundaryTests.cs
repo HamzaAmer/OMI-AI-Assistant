@@ -39,11 +39,12 @@ public sealed class OperationBoundaryTests
             typeof(OperationExecution).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly),
             m => m.ReturnType == typeof(TaskSnapshot) || m.ReturnType == typeof(TransitionDecision) || m.ReturnType == typeof(TransitionAccepted));
 
-        // Only starting an attempt reads the Task, and it reads an immutable snapshot.
+        // Only registering an Operation and starting an attempt read the Task, and each reads an immutable snapshot.
         var takingTask = typeof(OperationExecution).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(m => m.GetParameters().Any(p => p.ParameterType == typeof(TaskSnapshot)))
-            .Select(m => m.Name);
-        Assert.Equal([nameof(OperationExecution.StartAttempt)], takingTask);
+            .Select(m => m.Name)
+            .Order(StringComparer.Ordinal);
+        Assert.Equal([nameof(OperationExecution.Register), nameof(OperationExecution.StartAttempt)], takingTask);
     }
 
     [Fact]
@@ -90,7 +91,7 @@ public sealed class OperationBoundaryTests
         Assert.All(referenced, ns => Assert.Contains(ns, new[]
         {
             "Jarvis.Core", "Jarvis.Core.Operations", "Jarvis.Core.Lifecycle", "Jarvis.Core.Failure",
-            "Jarvis.Core.Reconciliation", "Jarvis.Core.Identity",
+            "Jarvis.Core.Reconciliation", "Jarvis.Core.Identity", "Jarvis.Core.Facts",
         }));
     }
 
