@@ -1,20 +1,26 @@
 # JARVIS
 
-**Current milestone: PHASE 1 — CORE ARCHITECTURE COMPLETE**
+**Current milestone: PHASE 1B — CORE IMPLEMENTATION DESIGN COMPLETE**
 
 **Foundation Architecture: v1.0 — FROZEN** (2026-10-08, see [ADR-0001](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md) and the [baseline manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md)).
 
 **Core Architecture: v1.0 — FROZEN** (2026-10-09, see [ADR-0002](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md) and the [baseline manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md)).
 
+**Core Implementation Design: v1.0 — FROZEN** (2026-10-09, see [ADR-0003](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md) and the [baseline manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md)).
+
 **RFC-0001: ACCEPTED — FROZEN.**
 
 **RFC-0002: ACCEPTED — FROZEN.**
+
+**RFC-0003: ACCEPTED — FROZEN.**
 
 **Application implementation: NOT STARTED.**
 
 Frozen means the frozen decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
 
-Freeze manifests are historical snapshot manifests tied to their Git tags (`foundation-v1.0`, `core-architecture-v1.0`). Living project-index files such as this README may evolve in later commits without rewriting historical manifests.
+Technology selection must conform to the frozen Foundation Architecture, Core Architecture and Core Implementation Design.
+
+Freeze manifests are historical snapshot manifests tied to their Git tags (`foundation-v1.0`, `core-architecture-v1.0`, `core-implementation-design-v1.0`). Living project-index files such as this README may evolve in later commits without rewriting historical manifests.
 
 ## What JARVIS is
 
@@ -39,8 +45,9 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 |---|---|
 | `docs/vision/` | [JARVIS-VISION-v0.1](docs/vision/JARVIS-VISION-v0.1.md) |
 | `docs/architecture/` | [System boundaries](docs/architecture/SYSTEM-BOUNDARIES.md), [platform layers](docs/architecture/PLATFORM-LAYERS.md), [authority model](docs/architecture/AUTHORITY-MODEL.md), [policy governance](docs/architecture/POLICY-GOVERNANCE.md), [component taxonomy](docs/architecture/COMPONENT-TAXONOMY.md), [task model](docs/architecture/TASK-MODEL.md), [task ownership](docs/architecture/TASK-OWNERSHIP.md), [capability execution model](docs/architecture/CAPABILITY-EXECUTION-MODEL.md), [execution semantics](docs/architecture/EXECUTION-SEMANTICS.md), [delegated execution](docs/architecture/DELEGATED-EXECUTION.md), [audit model](docs/architecture/AUDIT-MODEL.md), [automation model](docs/architecture/AUTOMATION-MODEL.md), [glossary](docs/architecture/GLOSSARY.md); Core: [core architecture](docs/architecture/CORE-ARCHITECTURE.md), [core task lifecycle](docs/architecture/CORE-TASK-LIFECYCLE.md), [core contracts](docs/architecture/CORE-CONTRACTS.md) |
-| `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN) |
-| `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md); future recorded decisions |
+| `docs/design/` | [Core implementation design](docs/design/CORE-IMPLEMENTATION-DESIGN.md), [core ports](docs/design/CORE-PORTS.md), [core test strategy](docs/design/CORE-TEST-STRATEGY.md) |
+| `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN), [RFC-0003 Core Implementation Design](docs/rfc/RFC-0003-CORE-IMPLEMENTATION-DESIGN.md) (ACCEPTED — FROZEN) |
+| `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md), [ADR-0003 Core implementation design freeze](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md), [Core implementation design v1.0 manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md); future recorded decisions |
 | `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` `tests/` | Reserved, intentionally empty |
 
 ## Architectural decisions
@@ -74,6 +81,15 @@ There are no provisional Foundation decisions. The frozen decisions are:
 - Scheduler (temporal triggers) and Orchestration Service (execution coordination) remain separate; Core invariants cannot be overridden by Agent reasoning.
 - No implementation technology is selected.
 
+### FROZEN — Core Implementation Design v1.0
+
+- Core is deterministic and infrastructure-free: no I/O; timestamps and generated identities are supplied from outside. Core is neither the PDP nor the PEP.
+- Six Core-domain modules (Identity, Task Lifecycle, Execution Model, Contract Model, Failure Model, Control / Safety Semantics); Core, application layer and infrastructure are separated; six conceptual ports live outside Core.
+- Current state + command + explicit context → Core Decision; validate first, persist externally afterward.
+- WAITING evidence is reason-specific (Outcome Reconciliation needs an explicit disposition); no PAUSING state; the State Revision Token is repository metadata outside Core state.
+- PAUSE / RESUME / CANCEL authorization is command-specific; READY → RUNNING does not authorize protected external actions.
+- Slice 1 is limited to lifecycle semantics and their tests; technology selection remains undecided.
+
 ## Gold Dash relationship
 
 Gold Dash is a completed, architecturally frozen **External Specialized Trading Engine**, currently running on Demo. It is not part of this repository and is not modified or imported by it, and it is not assumed to support Authority Lease. Future boundary: `JARVIS → Delegated Authority → Trading Contract → Gold Dash Adapter → Gold Dash`. Nothing of it is implemented or scheduled. See [DELEGATED-EXECUTION](docs/architecture/DELEGATED-EXECUTION.md).
@@ -88,4 +104,4 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 ## Next milestone
 
-**PHASE 1B — CORE IMPLEMENTATION DESIGN.** Design work comes before any application implementation. No technology has been selected.
+**PHASE 1C — TECHNOLOGY SELECTION.** Technology selection must conform to the frozen Foundation, Core Architecture and Core Implementation Design. No technology has been selected, and application implementation has not started.
