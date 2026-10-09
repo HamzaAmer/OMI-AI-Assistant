@@ -111,7 +111,13 @@ public sealed class OperationBoundaryTests
         Assert.DoesNotContain(methods, method => identityTypes.Contains(method.ReturnType));
 
         // No asynchronous, I/O or clock-shaped API: methods are synchronous and return values.
-        Assert.DoesNotContain(methods, method => method.ReturnType.Name.StartsWith("Task", StringComparison.Ordinal) || method.ReturnType.Name.StartsWith("ValueTask", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            methods,
+            method => method.ReturnType == typeof(System.Threading.Tasks.Task)
+                      || method.ReturnType == typeof(System.Threading.Tasks.ValueTask)
+                      || (method.ReturnType.IsGenericType
+                          && (method.ReturnType.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.Task<>)
+                              || method.ReturnType.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.ValueTask<>))));
         Assert.DoesNotContain(
             methods.SelectMany(method => method.GetParameters()),
             parameter => parameter.ParameterType == typeof(DateTime) || parameter.ParameterType == typeof(DateTimeOffset) || parameter.ParameterType == typeof(TimeProvider));

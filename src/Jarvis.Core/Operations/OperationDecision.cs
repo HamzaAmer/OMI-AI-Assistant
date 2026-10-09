@@ -36,6 +36,9 @@ public enum OperationViolationCategory
 
     /// <summary>The Operation and the Task it belongs to contradict each other.</summary>
     InconsistentTaskOperation,
+
+    /// <summary>A Task Execution Result cannot be associated with the Task Execution Attempt it names.</summary>
+    ResultAssociation,
 }
 
 /// <summary>A structured reason for refusing an Operation decision: a category and a stable rule identifier.</summary>
