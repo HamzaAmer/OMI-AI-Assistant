@@ -35,3 +35,9 @@ build/
 logs/
 coverage/
 .coverage
+
+# .NET
+bin/
+obj/
+*.user
+TestResults/
