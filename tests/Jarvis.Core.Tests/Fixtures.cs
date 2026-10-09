@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Jarvis.Core.Identity;
 using Jarvis.Core.Lifecycle;
+using Jarvis.Core.Reconciliation;
 
 namespace Jarvis.Core.Tests;
 

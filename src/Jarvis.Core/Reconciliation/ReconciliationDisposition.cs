@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Jarvis.Core.Identity;
 
-namespace Jarvis.Core.Lifecycle;
+namespace Jarvis.Core.Reconciliation;
 
 /// <summary>
 /// The outcome of Outcome Reconciliation, supplied as explicit context. Core validates it

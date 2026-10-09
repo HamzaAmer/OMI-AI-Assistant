@@ -1,5 +1,6 @@
 using Jarvis.Core.Identity;
 using Jarvis.Core.Lifecycle;
+using Jarvis.Core.Reconciliation;
 
 namespace Jarvis.Core.Tests;
 
