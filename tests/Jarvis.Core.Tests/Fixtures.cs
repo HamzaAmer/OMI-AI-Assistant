@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Jarvis.Core.Identity;
 using Jarvis.Core.Lifecycle;
@@ -220,4 +221,39 @@ internal static class Fixtures
         ("HandoffRecord", c => c.HandoffRecord is not null, c => c with { HandoffRecord = null }),
         ("ReconciliationDisposition", c => c.ReconciliationDisposition is not null, c => c with { ReconciliationDisposition = null }),
     ];
+
+    /// <summary>Every type that appears in the public members of a type (properties, method returns and parameters), flattened through generics and arrays.</summary>
+    public static IEnumerable<Type> MemberTypes(Type type)
+    {
+        const BindingFlags all = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var found = new List<Type>();
+        found.AddRange(type.GetProperties(all).Select(p => p.PropertyType));
+        foreach (var method in type.GetMethods(all).Where(m => !m.IsSpecialName || m.Name.StartsWith("get_", StringComparison.Ordinal)))
+        {
+            found.Add(method.ReturnType);
+            found.AddRange(method.GetParameters().Select(p => p.ParameterType));
+        }
+
+        return found.SelectMany(Flatten);
+
+        static IEnumerable<Type> Flatten(Type t)
+        {
+            yield return t;
+            if (t.IsGenericType)
+            {
+                foreach (var argument in t.GetGenericArguments().SelectMany(Flatten))
+                {
+                    yield return argument;
+                }
+            }
+
+            if (t.HasElementType)
+            {
+                foreach (var element in Flatten(t.GetElementType()!))
+                {
+                    yield return element;
+                }
+            }
+        }
+    }
 }

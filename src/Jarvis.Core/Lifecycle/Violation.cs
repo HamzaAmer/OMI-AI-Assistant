@@ -1,6 +1,6 @@
 namespace Jarvis.Core.Lifecycle;
 
-/// <summary>Conceptual rejection categories (not an exhaustive error taxonomy).</summary>
+/// <summary>Conceptual rejection categories for Task lifecycle decisions (not an exhaustive error taxonomy).</summary>
 public enum ViolationCategory
 {
     /// <summary>The (source, target) pair is not one of the 21 canonical transitions.</summary>

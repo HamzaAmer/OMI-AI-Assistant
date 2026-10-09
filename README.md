@@ -1,6 +1,10 @@
 # JARVIS
 
-**Current milestone: PHASE 1C — TECHNOLOGY SELECTION COMPLETE**
+**Current milestone: PHASE 2 — CORE IMPLEMENTATION**
+
+**Core Slice 1 (Task lifecycle): COMPLETE.**
+
+**Core Slice 2 (contract + failure model): COMPLETE.** Code is in `src/Jarvis.Core`, tests in `tests/Jarvis.Core.Tests`. The next slice is not yet defined.
 
 **Core technology: C# 14 / .NET 10 LTS** (2026-10-09, see [ADR-0004](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md) and [RFC-0004](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md)). This selects the Core's language and runtime only; Agents and other services may use other languages.
 
@@ -18,7 +22,7 @@
 
 **RFC-0004: ACCEPTED — FROZEN.**
 
-**Application implementation: NOT STARTED.**
+**Application implementation: IN PROGRESS.**
 
 Frozen means the frozen decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
 
@@ -52,7 +56,8 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 | `docs/design/` | [Core implementation design](docs/design/CORE-IMPLEMENTATION-DESIGN.md), [core ports](docs/design/CORE-PORTS.md), [core test strategy](docs/design/CORE-TEST-STRATEGY.md) |
 | `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN), [RFC-0003 Core Implementation Design](docs/rfc/RFC-0003-CORE-IMPLEMENTATION-DESIGN.md) (ACCEPTED — FROZEN), [RFC-0004 Core Technology Selection](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md) (ACCEPTED — FROZEN) |
 | `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md), [ADR-0003 Core implementation design freeze](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md), [Core implementation design v1.0 manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md), [ADR-0004 Core technology selection](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md); future recorded decisions |
-| `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` `tests/` | Reserved, intentionally empty |
+| `Jarvis.sln`, `src/Jarvis.Core/`, `tests/Jarvis.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, and their tests |
+| `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` | Reserved placeholders, not yet used |
 
 ## Architectural decisions
 
@@ -109,10 +114,10 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 - No implementation before its RFC passes architecture review. Frozen Foundation decisions change only through a new RFC or an explicit superseding decision.
 - No language, framework, database, message broker, orchestration product, AI framework, LLM provider, embedding system or cloud platform is chosen without a recorded decision in `docs/decisions/`.
-- Source directories stay empty until a phase authorizes code.
+- Core code lives in `src/Jarvis.Core` and keeps zero external package dependencies; the other source directories stay reserved until a phase authorizes code.
 - Do not copy or import Gold Dash code.
 - Architectural contradictions are listed for review, not silently resolved.
 
 ## Next milestone
 
-**PHASE 2 — CORE SLICE 1 IMPLEMENTATION.** Slice 1 is defined in RFC-0003 §19 and must conform to the frozen Foundation, Core Architecture, Core Implementation Design and Core Technology decisions. Application implementation has not started.
+**PHASE 2 — CORE IMPLEMENTATION.** Core Slices 1 (lifecycle) and 2 (contract + failure model) are complete; the next slice is yet to be defined. Implementation must conform to the frozen Foundation, Core Architecture, Core Implementation Design and Core Technology decisions.

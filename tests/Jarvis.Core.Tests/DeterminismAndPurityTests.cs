@@ -82,6 +82,7 @@ public sealed class DeterminismAndPurityTests
             "System.Collections",
             "System.Collections.Immutable",
             "System.Linq",
+            "System.Memory",
             "System.Private.CoreLib",
         ];
 
@@ -98,12 +99,19 @@ public sealed class DeterminismAndPurityTests
     public void Core_exposes_no_port_persistence_or_policy_types()
     {
         var names = typeof(TaskLifecycle).Assembly.GetExportedTypes().Select(type => type.Name).ToList();
-        string[] forbidden = ["Repository", "Port", "Policy", "Pdp", "Pep", "Publisher", "EventBus", "Clock", "Revision", "Reconciler"];
+
+        // Short acronyms and words are matched as whole PascalCase words (so "EnvelopePayload" is not "Pep").
+        string[] forbiddenWords = ["Repository", "Port", "Pdp", "Pep", "Publisher", "Clock", "Revision", "Reconciler", "Serializer", "Json", "Protobuf", "Transport"];
+        // Longer names are matched as substrings. PolicyReference is a frozen reference type; policy engine/decision logic must not exist.
+        string[] forbiddenNames = ["PolicyEngine", "PolicyDecision", "EventBus"];
 
         Assert.All(names, name =>
-            Assert.DoesNotContain(forbidden, word => name.Contains(word, StringComparison.OrdinalIgnoreCase)));
+        {
+            var words = System.Text.RegularExpressions.Regex.Split(name, "(?<!^)(?=[A-Z])");
+            Assert.DoesNotContain(words, word => forbiddenWords.Contains(word, StringComparer.Ordinal));
+            Assert.DoesNotContain(forbiddenNames, forbidden => name.Contains(forbidden, StringComparison.OrdinalIgnoreCase));
+        });
     }
-
     [Fact]
     public void Core_state_carries_no_repository_revision_semantics()
     {
