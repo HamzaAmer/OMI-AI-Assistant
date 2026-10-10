@@ -1,0 +1,59 @@
+using Jarvis.Application.Ports;
+using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Platform;
+
+namespace Jarvis.Host;
+
+/// <summary>The JARVIS composition root: it wires real adapters to the Application ports and runs local commands.</summary>
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        // Composition: the only place that knows which concrete adapters are used.
+        IClock clock = new SystemClock();
+        ISystemStatusProvider systemStatus = new WindowsSystemStatusProvider();
+
+        return Run(args, clock, systemStatus, Console.Out, Console.Error);
+    }
+
+    public static int Run(string[] args, IClock clock, ISystemStatusProvider systemStatus, TextWriter output, TextWriter error)
+    {
+        output.WriteLine("JARVIS v0.1");
+        output.WriteLine();
+
+        switch (args)
+        {
+            case ["status"]:
+                try
+                {
+                    var status = systemStatus.Read();
+                    var at = DateTimeOffset.FromUnixTimeMilliseconds(clock.Now().Value);
+                    output.WriteLine($"Time (UTC): {at:yyyy-MM-dd HH:mm:ss}");
+                    output.WriteLine(SystemStatusFormatter.Format(status));
+                    return 0;
+                }
+                catch (Exception failure) when (failure is PlatformNotSupportedException or InvalidOperationException or IOException or UnauthorizedAccessException)
+                {
+                    error.WriteLine($"status failed: {failure.Message}");
+                    return 1;
+                }
+
+            case []:
+                PrintHelp(output);
+                return 0;
+
+            default:
+                error.WriteLine($"Unknown command: {string.Join(' ', args)}");
+                PrintHelp(error);
+                return 2;
+        }
+    }
+
+    private static void PrintHelp(TextWriter writer)
+    {
+        writer.WriteLine("Usage: dotnet run --project src/Jarvis.Host -- <command>");
+        writer.WriteLine();
+        writer.WriteLine("Commands:");
+        writer.WriteLine("  status    Show this machine's real system status (read-only)");
+    }
+}

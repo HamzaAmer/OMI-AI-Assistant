@@ -1,6 +1,12 @@
 # JARVIS
 
-**Current milestone: JARVIS v0.1 — ALIVE** (vertical slice: `Telegram → LLM → GetSystemStatus capability → Windows → Telegram reply`)
+**Current milestone: JARVIS v0.1 — ALIVE**
+
+Architecture-first phase: **COMPLETE**. Current product-development mode: **VERTICAL SLICES**.
+
+First real capability: **`GetSystemStatus`** (read-only, Windows). Current path: `Local Host → GetSystemStatus → Windows → Local Response`. Try it: `dotnet run --project src/Jarvis.Host -- status`.
+
+Next target: `Telegram → LLM → GetSystemStatus → Windows → Telegram Reply`.
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 
@@ -14,7 +20,7 @@
 
 **Application Layer: COMPLETE** (tag `application-layer-v1.0`).
 
-**Infrastructure: NOT IMPLEMENTED.**
+**Infrastructure: STARTED** — `src/Jarvis.Infrastructure` has the real clock, identity generator and the `GetSystemStatus` capability; `src/Jarvis.Host` is the runnable composition root. No database, Telegram or LLM yet.
 
 **The project now changes from architecture-first development to vertical-slice product development.** Architecture changes from now on need a new RFC/ADR only when they materially affect frozen invariants or multiple subsystems.
 
@@ -79,6 +85,7 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 | `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md), [ADR-0003 Core implementation design freeze](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md), [Core implementation design v1.0 manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md), [ADR-0004 Core technology selection](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md); future recorded decisions |
 | `Jarvis.sln`, `src/Jarvis.Application/`, `tests/Jarvis.Application.Tests/` | Application layer (references Core): ports and orchestration workflows; no infrastructure implementations |
 | `src/Jarvis.Core/`, `tests/Jarvis.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, operations and operation attempts, domain facts, and their tests |
+| `src/Jarvis.Infrastructure/`, `src/Jarvis.Host/`, `tests/Jarvis.Infrastructure.Tests/` | Real adapters (UTC clock, GUID identities, Windows system status) and the runnable host; dependency direction is Host → Infrastructure → Application → Core |
 | `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` | Reserved placeholders, not yet used |
 
 ## Architectural decisions
