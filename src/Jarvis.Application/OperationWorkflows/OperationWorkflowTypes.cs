@@ -30,6 +30,13 @@ public sealed record RegisterOperationRequest(TaskId TaskId, ActorIdentity Actor
 public sealed record StartFirstOperationAttemptRequest(OperationId OperationId, ActorIdentity Actor, PrincipalId InitiatingPrincipal)
     : OperationWorkflowRequest(Actor, InitiatingPrincipal);
 
+/// <summary>
+/// Complete the active Operation Attempt. The result and its evidence come only from the result port; the Task, execution attempt,
+/// attempt identity, classification, timestamp and any reconciliation or retry input are derived or obtained by the service.
+/// </summary>
+public sealed record CompleteActiveOperationAttemptRequest(OperationId OperationId, ActorIdentity Actor, PrincipalId InitiatingPrincipal)
+    : OperationWorkflowRequest(Actor, InitiatingPrincipal);
+
 /// <summary>The explicit outcome of an Operation workflow. Expected outcomes are results, never exceptions.</summary>
 public abstract record OperationWorkflowResult
 {
@@ -46,6 +53,37 @@ public abstract record OperationWorkflowResult
     public sealed record Registered(Operation Operation, OperationRevisionToken Revision, ImmutableArray<CoreFact> Facts) : OperationWorkflowResult;
 
     public sealed record Started(Operation Operation, OperationRevisionToken Revision, ImmutableArray<CoreFact> Facts) : OperationWorkflowResult;
+
+    /// <summary>The active attempt was completed and stored. The Task was not changed. This does not claim success of the Operation.</summary>
+    public sealed record Completed(Operation Operation, OperationRevisionToken Revision, ImmutableArray<CoreFact> Facts) : OperationWorkflowResult;
+
+    /// <summary>
+    /// The attempt ended with an Unknown Outcome and the Task was moved RUNNING to WAITING (Outcome Reconciliation) in the same
+    /// atomic commit. Reconciliation itself has not happened.
+    /// </summary>
+    public sealed record CompletedAwaitingOutcomeReconciliation(
+        Operation Operation,
+        OperationRevisionToken OperationRevision,
+        TaskSnapshot Task,
+        StateRevisionToken TaskRevision,
+        ImmutableArray<CoreFact> Facts) : OperationWorkflowResult;
+
+    /// <summary>
+    /// The attempt ended with an Unknown Outcome while the Task was not RUNNING. Core defines no outstanding Task requirement
+    /// then (it never revives a Task), so only the Operation was stored; it stays blocked until reconciled.
+    /// </summary>
+    public sealed record CompletedWithUnreconciledOutcome(Operation Operation, OperationRevisionToken Revision, ImmutableArray<CoreFact> Facts) : OperationWorkflowResult;
+
+    public sealed record NoActiveAttempt : OperationWorkflowResult;
+
+    /// <summary>The result of the active attempt is not yet known; nothing was changed.</summary>
+    public sealed record ResultNotReady : OperationWorkflowResult;
+
+    /// <summary>The result could not be determined; nothing was changed.</summary>
+    public sealed record ResultUnavailable : OperationWorkflowResult;
+
+    /// <summary>The Task transition Core requires for the Unknown Outcome was refused, so nothing was stored.</summary>
+    public sealed record ConsistencyRequirementRejected(ImmutableArray<Violation> Violations) : OperationWorkflowResult;
 
     public sealed record TaskNotFound(TaskId TaskId) : OperationWorkflowResult;
 
