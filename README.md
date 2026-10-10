@@ -1,6 +1,6 @@
 # JARVIS
 
-**Current milestone: PHASE 3 — APPLICATION LAYER**
+**Current milestone: JARVIS v0.1 — ALIVE** (vertical slice: `Telegram → LLM → GetSystemStatus capability → Windows → Telegram reply`)
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 
@@ -10,7 +10,13 @@
 
 **Core Slice 4 (core completion and integration): COMPLETE.** Code is in `src/Jarvis.Core`, tests in `tests/Jarvis.Core.Tests`.
 
-**Core domain implementation: COMPLETE.** Infrastructure is outside Core and has not started.
+**Core domain implementation: COMPLETE.**
+
+**Application Layer: COMPLETE** (tag `application-layer-v1.0`).
+
+**Infrastructure: NOT IMPLEMENTED.**
+
+**The project now changes from architecture-first development to vertical-slice product development.** Architecture changes from now on need a new RFC/ADR only when they materially affect frozen invariants or multiple subsystems.
 
 **Core technology: C# 14 / .NET 10 LTS** (2026-10-09, see [ADR-0004](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md) and [RFC-0004](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md)). This selects the Core's language and runtime only; Agents and other services may use other languages.
 
@@ -28,7 +34,16 @@
 
 **RFC-0004: ACCEPTED — FROZEN.**
 
-**Application foundation: COMPLETE.** Code is in `src/Jarvis.Application`, tests in `tests/Jarvis.Application.Tests`. Implemented ports: Clock, Identity Generation, Task Repository, Event Publication, Policy Decision, Audit, Task Control Boundary, Event Payload, Task Executor Assignment, Task Readiness Decision, Operation Repository, Operation Attempt Result, Operation + Task Commit, Outcome Reconciliation, Requirement Query, Retry Safety, Retry Policy, Capability Intent, Capability Policy, Capability Runtime, Capability Audit. Implemented Application workflows: Task Creation, Task Readiness, Task Execution Start, Task Control, Operation Registration, Operation First Attempt Start, Operation Attempt Completion, Outcome Reconciliation, Retry Attempt Start, Core Fact Event Publication. Consistency: the Unknown Outcome Task WAITING / Outcome Reconciliation coordination is atomic (Operation + Task commit); an unresolved Unknown Outcome blocks Task execution restart; reconciliation stays separate from retry. Protected Capability execution: Application boundary implemented (Capability Policy PDP port, Capability Runtime PEP port, durable Audit Intent / Completion / Gap coordination, integrated with Operation completion through one shared coordinator). Safety: OperationAttemptId is the stable execution identity; no blind side-effect retry; an Unknown Outcome routes through the existing Outcome Reconciliation semantics. Deferred: infrastructure implementations, the emergency execution exception, unprotected capability execution.
+**Application layer: COMPLETE.** Code is in `src/Jarvis.Application`, tests in `tests/Jarvis.Application.Tests`. Zero external packages; it depends on Core only, and Core does not know it exists. Contains ports and orchestration only, no infrastructure.
+
+Implemented:
+- Task lifecycle workflows: creation, CREATED → READY, READY → RUNNING, PAUSE / RESUME / CANCEL (trusted safe boundary), with an unresolved Unknown Outcome blocking execution restart.
+- Operation lifecycle workflows: registration, first attempt start, attempt completion, Unknown Outcome consistency (atomic Operation + Task commit), Outcome Reconciliation, retry attempt start. Reconciliation stays separate from retry.
+- Policy / Audit boundaries: Task control policy and audit, capability policy and audit, Audit Intent / Completion / Gap, fail-closed protected execution.
+- Protected Capability execution boundary: immutable invocation reference, Capability Policy (PDP) port, Capability Runtime (PEP) port, one shared Operation completion coordinator. OperationAttemptId is the stable execution identity; there is no blind side-effect retry; a Runtime fault or cancellation after invocation becomes an Unknown Outcome.
+- Core Fact event publication: explicit v1 contract catalog, payload materialization port, stable prepared envelope identities, correlation and causation kept separate, publication only after persistence. No exactly-once claim.
+
+Deferred: infrastructure implementations, the Safety-Reducing Emergency exception, unprotected capability execution, Authority Lease enforcement.
 
 Frozen means the frozen decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
 
@@ -62,7 +77,7 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 | `docs/design/` | [Core implementation design](docs/design/CORE-IMPLEMENTATION-DESIGN.md), [core ports](docs/design/CORE-PORTS.md), [core test strategy](docs/design/CORE-TEST-STRATEGY.md) |
 | `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN), [RFC-0003 Core Implementation Design](docs/rfc/RFC-0003-CORE-IMPLEMENTATION-DESIGN.md) (ACCEPTED — FROZEN), [RFC-0004 Core Technology Selection](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md) (ACCEPTED — FROZEN) |
 | `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md), [ADR-0003 Core implementation design freeze](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md), [Core implementation design v1.0 manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md), [ADR-0004 Core technology selection](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md); future recorded decisions |
-| `Jarvis.sln`, `src/Jarvis.Application/`, `tests/Jarvis.Application.Tests/` | Application layer (references Core): ports and the Task Control workflow; no infrastructure implementations |
+| `Jarvis.sln`, `src/Jarvis.Application/`, `tests/Jarvis.Application.Tests/` | Application layer (references Core): ports and orchestration workflows; no infrastructure implementations |
 | `src/Jarvis.Core/`, `tests/Jarvis.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, operations and operation attempts, domain facts, and their tests |
 | `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` | Reserved placeholders, not yet used |
 
@@ -119,7 +134,7 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 ## Development rules
 
-- No implementation before its RFC passes architecture review. Frozen Foundation decisions change only through a new RFC or an explicit superseding decision.
+- Frozen decisions change only through a new RFC or an explicit superseding decision. From JARVIS v0.1 on, development is vertical-slice product development; a new RFC/ADR is needed only for changes that materially affect frozen invariants or several subsystems.
 - No language, framework, database, message broker, orchestration product, AI framework, LLM provider, embedding system or cloud platform is chosen without a recorded decision in `docs/decisions/`.
 - Core code lives in `src/Jarvis.Core` and keeps zero external package dependencies; Application code lives in `src/Jarvis.Application` (zero external packages, depends on Core only); the other source directories stay reserved until a phase authorizes code.
 - Do not copy or import Gold Dash code.
@@ -127,4 +142,4 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 ## Next milestone
 
-**PHASE 3 — APPLICATION LAYER.** The Core domain implementation and the Application foundation (ports plus the Task Control workflow) are complete. Implementation must conform to the frozen Foundation, Core Architecture, Core Implementation Design and Core Technology decisions.
+**JARVIS v0.1 — ALIVE.** Core and the Application layer are complete, so the next work is real infrastructure for one vertical slice: `Telegram → LLM → GetSystemStatus capability → Windows → Telegram reply`. Implementation must conform to the frozen Foundation, Core Architecture, Core Implementation Design and Core Technology decisions. Choosing a database, LLM or Telegram library still needs a recorded decision in `docs/decisions/`.

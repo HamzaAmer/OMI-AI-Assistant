@@ -80,7 +80,7 @@ public sealed class OperationWorkflowService(
             return new OperationWorkflowResult.CoreRejected([.. inconsistent]);
         }
 
-        // Only the first attempt: any earlier or active attempt means this would be a retry, which needs evidence not handled here.
+        // Only the first attempt: any earlier or active attempt means this would be a retry, which goes through the retry workflow.
         if (operation.Operation.HasActiveAttempt || !operation.Operation.CompletedAttempts.IsDefaultOrEmpty)
         {
             return new OperationWorkflowResult.NotFirstAttempt();

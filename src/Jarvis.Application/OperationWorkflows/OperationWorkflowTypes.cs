@@ -146,7 +146,7 @@ public abstract record OperationWorkflowResult
     /// <summary>The Task is not RUNNING with an active Task Execution Attempt.</summary>
     public sealed record TaskNotRunning(TaskState State) : OperationWorkflowResult;
 
-    /// <summary>The Operation already has an attempt; later attempts are retries and are not handled here.</summary>
+    /// <summary>The Operation already has an attempt; later attempts are retries and go through the retry workflow.</summary>
     public sealed record NotFirstAttempt : OperationWorkflowResult;
 
     public sealed record CoreRejected(ImmutableArray<OperationViolation> Violations) : OperationWorkflowResult;
