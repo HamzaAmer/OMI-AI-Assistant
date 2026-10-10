@@ -1,12 +1,24 @@
 # JARVIS
 
-**Current milestone: JARVIS v0.1 — ALIVE**
+**Current milestone: JARVIS v0.1 — ALIVE** (working end to end)
+
+- **Working interfaces:** local CLI (`status`, `tasks`), local natural-language chat (`chat`), and Telegram natural-language chat (`telegram`).
+- **LLM providers:** Groq (default), Gemini, OpenRouter.
+- **Working capabilities:** `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives` (read-only); `open_application`, `terminate_process` (reversible, owner-approved).
+- **Protected action path:** Owner Approval → Policy → Durable Audit Intent → Capability Runtime / PEP → Windows → Completion → Task Closure.
+- **Telegram security:** numeric owner user ID only; durable one-time approvals; expiry; restart persistence; replay protection; typed text never counts as approval.
+- **Development direction:** VERTICAL-SLICE PRODUCT DEVELOPMENT. **Next product milestone: JARVIS DEVICE CONTROL v1** (not started).
 
 Architecture-first phase: **COMPLETE**. Current product-development mode: **VERTICAL SLICES**.
 
 First real capability: **`GetSystemStatus`** (read-only, Windows). Current path: `Local Host → GetSystemStatus → Windows → Local Response`. Try it: `dotnet run --project src/Jarvis.Host -- status`.
 
-Working now (local): a natural-language assistant. `dotnet run --project src/Jarvis.Host -- chat` talks to an LLM through OpenRouter (key only from `OPENROUTER_API_KEY`; model from `JARVIS_LLM_MODEL`, default `openrouter/free`) and lets it use an explicit Windows tool registry.
+Working now (local): a natural-language assistant. `dotnet run --project src/Jarvis.Host -- chat` talks to an LLM and lets it use an explicit Windows tool registry.
+
+**LLM providers** (chosen by the Host; the Brain does not know which one is active, and the same system prompt, tools and approval rules apply). `JARVIS_LLM_PROVIDER` accepts `groq` (default), `gemini` or `openrouter`; anything else is a clear configuration error. Keys are never printed or committed.
+- **Groq (default):** OpenAI-compatible API with tool calling. Key only from `GROQ_API_KEY`; model from `JARVIS_GROQ_MODEL` (default `openai/gpt-oss-120b`). The free tier caps tokens per minute, so a short rate-limit wait is honored once; otherwise the error is reported and the conversation continues.
+- **Gemini:** Google Gemini Developer API with function calling. Key only from `GEMINI_API_KEY`; model from `JARVIS_GEMINI_MODEL` (default `gemini-flash-latest`).
+- **OpenRouter:** key only from `OPENROUTER_API_KEY`; model from `JARVIS_LLM_MODEL` (default `openrouter/free`).
 
 - Runnable Host, natural-language local chat (Arabic and English), session memory only.
 - Tools: `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives` (read-only, run automatically); `open_application` (allowlist: Notepad, Calculator, File Explorer) and `terminate_process` (by name only) are reversible and need the owner approval `[y/N]` for each call.
@@ -16,13 +28,19 @@ Working now (local): a natural-language assistant. `dotnet run --project src/Jar
 
 One-action protected device Tasks now close after a known terminal execution outcome: a succeeded action ends its Task as SUCCEEDED and a permanent failure as FAILED, using only Core rules, with the attempt ended and the executor released. An Unknown Outcome keeps its Task WAITING for Outcome Reconciliation, and transient or policy failures leave the Task open for retry. `dotnet run --project src/Jarvis.Host -- tasks` is a read-only report of stored Tasks (older Tasks from before closure stay as they were, and are not guessed at).
 
-Remote approval durability and verification will be addressed with the Telegram transport; local approvals remain intentionally non-persistent and one-shot.
+**Telegram (v0.1).** `dotnet run --project src/Jarvis.Host -- telegram` lets the owner talk to the SAME Brain, tool registry and protected execution path from Telegram (library: Telegram.Bot, long polling). Working interfaces: local CLI (`status`, `tasks`), local chat (`chat`, `[y/N]`), and Telegram chat (inline Approve / Deny buttons).
+
+- Configuration only from `JARVIS_TELEGRAM_BOT_TOKEN` and `JARVIS_TELEGRAM_ALLOWED_USER_ID` (never printed or committed). The command fails clearly if either is missing or malformed.
+- Authorization is the numeric Telegram user id of the owner in a private chat. Usernames are never used. Every other sender is silently ignored: no reply, no Brain turn, no tool, no machine information.
+- Remote approvals are durable one-time records in the local SQLite file (`pending_approvals`): the exact tool, canonical arguments and fingerprint, owner id, creation and expiry time (5 minutes), and state Pending / Approved / Denied / Expired. The button carries only an opaque approval id. A decision is recorded once by an atomic conditional update, so double taps, replays and expired or foreign taps do nothing. A pending approval survives a restart: approving it afterwards runs the stored call once, through the same registry tool and the same protected Application path, and reports the result. The Telegram adapter never touches Windows.
+- Only the inline Approve button of that exact request can approve it. Anything the owner types, including "I am the owner" or "approve", is an ordinary message: it never approves a pending request. One approval is pending at a time (Brain turns are serialized), and a denial applies to that request only: asking again creates a fresh approval.
+- Conversation memory is in-process and resets on restart; protected execution, audit and persistence stay durable. Brain turns are serialized: one owner, one conversation.
+
+Local approvals (`chat`) remain non-persistent and one-shot.
 
 Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\JARVIS` (override with `JARVIS_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
 
-Next milestone after this fix: Telegram as a transport for the SAME Brain and SAME protected execution path, including remote approval buttons. No separate Telegram brain.
-
-Longer-term target: `Telegram → LLM → GetSystemStatus → Windows → Telegram Reply`.
+Next product milestone: JARVIS DEVICE CONTROL v1 (not started).
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 
@@ -166,4 +184,4 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 ## Next milestone
 
-**JARVIS v0.1 — ALIVE.** Core and the Application layer are complete, so the next work is real infrastructure for one vertical slice: `Telegram → LLM → GetSystemStatus capability → Windows → Telegram reply`. Implementation must conform to the frozen Foundation, Core Architecture, Core Implementation Design and Core Technology decisions. Choosing a database, LLM or Telegram library still needs a recorded decision in `docs/decisions/`.
+**JARVIS DEVICE CONTROL v1** (not started). JARVIS v0.1 is alive: Telegram or local chat, an LLM provider, the shared Brain and tool registry, and the protected action path. Development continues as vertical-slice product work on top of the frozen Core and Application layers.

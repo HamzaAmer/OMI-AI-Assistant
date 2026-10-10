@@ -209,6 +209,24 @@ public sealed class ToolRegistry
         }
     }
 
+    /// <summary>
+    /// Rebuilds a reversible call the owner already approved but whose Brain turn no longer exists (a durable approval that outlived
+    /// the process). It is re-validated like any call and stamped as approved only if the stored fingerprint matches exactly;
+    /// otherwise null. The model is not involved.
+    /// </summary>
+    public ToolValidation.Valid? RestoreApproved(string toolName, string canonicalArguments, string approvedFingerprint)
+    {
+        if (Validate(new ToolCall("restored", toolName, canonicalArguments)) is not ToolValidation.Valid valid || valid.Tool.Safety == ToolSafety.ReadOnlySafe)
+        {
+            return null;
+        }
+
+        var fingerprint = ApprovalFingerprint.Of(valid.Tool.Name, valid.Arguments);
+        return string.Equals(fingerprint, approvedFingerprint, StringComparison.Ordinal)
+            ? new ToolValidation.Valid(valid.Tool, valid.Arguments.WithApproval(fingerprint))
+            : null;
+    }
+
     /// <summary>Bounds a tool result so no tool can flood the model or the log.</summary>
     public static ToolResult Bound(ToolResult result) =>
         result.Content.Length <= MaxResultCharacters

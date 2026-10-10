@@ -1,0 +1,78 @@
+using System.Diagnostics.CodeAnalysis;
+
+namespace Jarvis.Infrastructure.Telegram;
+
+/// <summary>
+/// Telegram settings read only from the environment. The owner is identified by the numeric Telegram user id, never by username.
+/// The token is never printed: <see cref="ToString"/> hides it.
+/// </summary>
+public sealed record TelegramSettings
+{
+    public const string TokenVariable = "JARVIS_TELEGRAM_BOT_TOKEN";
+
+    public const string OwnerVariable = "JARVIS_TELEGRAM_ALLOWED_USER_ID";
+
+    private TelegramSettings(string token, long ownerUserId)
+    {
+        Token = token;
+        OwnerUserId = ownerUserId;
+    }
+
+    public string Token { get; }
+
+    public long OwnerUserId { get; }
+
+    public static bool TryLoad(Func<string, string?> getEnvironmentVariable, [NotNullWhen(true)] out TelegramSettings? settings, out string error)
+    {
+        ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
+        settings = null;
+        var token = getEnvironmentVariable(TokenVariable)?.Trim();
+        if (string.IsNullOrEmpty(token))
+        {
+            error = $"{TokenVariable} is not set. Create a bot with @BotFather, set the token in your Windows environment, restart the terminal, and try again.";
+            return false;
+        }
+
+        var owner = getEnvironmentVariable(OwnerVariable)?.Trim();
+        if (string.IsNullOrEmpty(owner))
+        {
+            error = $"{OwnerVariable} is not set. Set your numeric Telegram user id (not your username) and try again.";
+            return false;
+        }
+
+        if (!long.TryParse(owner, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0)
+        {
+            error = $"{OwnerVariable} must be a positive number: your numeric Telegram user id, not your username.";
+            return false;
+        }
+
+        settings = new TelegramSettings(token, id);
+        error = string.Empty;
+        return true;
+    }
+
+    public override string ToString() => $"TelegramSettings {{ OwnerUserId = {OwnerUserId}, Token = (hidden) }}";
+}
+
+public sealed record TelegramUpdate(long UpdateId, TelegramMessage? Message, TelegramCallback? Callback);
+
+public sealed record TelegramMessage(long UserId, long ChatId, bool IsPrivate, string? Text);
+
+public sealed record TelegramCallback(string Id, long UserId, long ChatId, int MessageId, string? Data);
+
+public sealed record TelegramButton(string Text, string Data);
+
+/// <summary>The small slice of Telegram JARVIS uses. The real client wraps Telegram.Bot; tests use a fake. No token or user data is logged by it.</summary>
+public interface ITelegramApi
+{
+    Task<IReadOnlyList<TelegramUpdate>> GetUpdatesAsync(long offset, int timeoutSeconds, CancellationToken cancellationToken);
+
+    Task<int> SendTextAsync(long chatId, string text, IReadOnlyList<TelegramButton>? buttons, CancellationToken cancellationToken);
+
+    /// <summary>Replaces a message's text and removes its buttons.</summary>
+    Task EditTextAsync(long chatId, int messageId, string text, CancellationToken cancellationToken);
+
+    Task AnswerCallbackAsync(string callbackId, string? text, CancellationToken cancellationToken);
+
+    Task SendTypingAsync(long chatId, CancellationToken cancellationToken);
+}

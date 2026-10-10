@@ -545,7 +545,7 @@ public class ChatTests
         var code = await ChatCommand.RunAsync(_ => null, _ => throw new InvalidOperationException("no LLM must be created"), new NoStatus(),
             () => throw new InvalidOperationException("no runtime must be created"), new StringReader("hello\n"), new StringWriter(), error);
         Assert.Equal(1, code);
-        Assert.Contains("OPENROUTER_API_KEY", error.ToString());
+        Assert.Contains("GROQ_API_KEY", error.ToString());
     }
 
     [Fact]
@@ -553,7 +553,7 @@ public class ChatTests
     {
         var output = new StringWriter();
         var code = await ChatCommand.RunAsync(
-            n => n == "OPENROUTER_API_KEY" ? "k" : null,
+            n => n == "GROQ_API_KEY" ? "k" : null,
             _ => new ScriptedLlm("Hello owner", "Second answer"),
             new NoStatus(),
             () => new FakeExecutor(),
@@ -566,7 +566,7 @@ public class ChatTests
         Assert.Contains("Type 'exit' to quit.", text);
         Assert.Contains("JARVIS: Hello owner", text);
         Assert.Contains("JARVIS: Second answer", text);
-        Assert.Contains("Model: openrouter/free", text);
+        Assert.Contains("Model: openai/gpt-oss-120b", text);
         Assert.Contains("[model: test/model; tool calls: 0]", text);
         Assert.Contains("Goodbye.", text);
     }
@@ -575,7 +575,7 @@ public class ChatTests
     public async Task Chat_ends_cleanly_at_end_of_input()
     {
         var output = new StringWriter();
-        var code = await ChatCommand.RunAsync(n => n == "OPENROUTER_API_KEY" ? "k" : null, _ => new ScriptedLlm("x"), new NoStatus(), () => new FakeExecutor(), new StringReader(string.Empty), output, new StringWriter());
+        var code = await ChatCommand.RunAsync(n => n == "GROQ_API_KEY" ? "k" : null, _ => new ScriptedLlm("x"), new NoStatus(), () => new FakeExecutor(), new StringReader(string.Empty), output, new StringWriter());
         Assert.Equal(0, code);
         Assert.Contains("Goodbye.", output.ToString());
     }

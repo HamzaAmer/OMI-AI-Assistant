@@ -34,6 +34,10 @@ public sealed class SqliteDatabase
             CREATE TABLE IF NOT EXISTS executions (
                 attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, operation_id TEXT NOT NULL,
                 state TEXT NOT NULL, result_json TEXT NULL, evidence TEXT NULL, started_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS pending_approvals (
+                id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, tool TEXT NOT NULL, arguments TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                summary TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL,
+                decided_at INTEGER NULL, decided_by INTEGER NULL);
             """);
     }
 

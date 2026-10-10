@@ -48,13 +48,16 @@ internal sealed class StatusStub : ISystemStatusProvider
 
 internal sealed class Harness : IDisposable
 {
-    public readonly string Directory = System.IO.Directory.CreateTempSubdirectory("jarvis-it-").FullName;
+    public readonly string Directory;
+    private readonly bool _owns;
     public readonly RecordingProcesses Processes;
     public readonly LocalRuntime Runtime;
     public readonly ToolRegistry Registry;
 
-    public Harness(RecordingProcesses? processes = null, Action<string>? beforeCreate = null)
+    public Harness(RecordingProcesses? processes = null, Action<string>? beforeCreate = null, string? existingDirectory = null)
     {
+        _owns = existingDirectory is null;
+        Directory = existingDirectory ?? System.IO.Directory.CreateTempSubdirectory("jarvis-it-").FullName;
         beforeCreate?.Invoke(Directory);
         Processes = processes ?? new RecordingProcesses();
         Runtime = LocalRuntime.Create(Directory, Processes, ownProcessId: 999);
@@ -87,6 +90,11 @@ internal sealed class Harness : IDisposable
 
     public void Dispose()
     {
+        if (!_owns)
+        {
+            return;
+        }
+
         try
         {
             System.IO.Directory.Delete(Directory, recursive: true);

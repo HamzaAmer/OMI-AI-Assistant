@@ -3,6 +3,7 @@ using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Llm;
 using Jarvis.Infrastructure.Platform;
 using Jarvis.Infrastructure.Runtime;
+using Jarvis.Infrastructure.Telegram;
 
 namespace Jarvis.Host;
 
@@ -29,10 +30,35 @@ public static class Program
             return ChatCommand
                 .RunAsync(
                     Environment.GetEnvironmentVariable,
-                    settings => new OpenRouterLlmClient(http, settings),
+                    settings => LlmClientFactory.Create(http, settings),
                     systemStatus,
                     () => LocalRuntime.Create(LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable)).Executor,
                     Console.In,
+                    Console.Out,
+                    Console.Error,
+                    cancel.Token)
+                .GetAwaiter()
+                .GetResult();
+        }
+
+        if (args is ["telegram"])
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            using var cancel = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true;
+                cancel.Cancel();
+            };
+            return TelegramCommand
+                .RunAsync(
+                    Environment.GetEnvironmentVariable,
+                    settings => LlmClientFactory.Create(http, settings),
+                    settings => new TelegramBotApi(settings.Token),
+                    systemStatus,
+                    () => LocalRuntime.Create(LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable)),
+                    TimeProvider.System,
                     Console.Out,
                     Console.Error,
                     cancel.Token)
@@ -92,6 +118,7 @@ public static class Program
         writer.WriteLine("Commands:");
         writer.WriteLine("  status    Show this machine's real system status (read-only)");
         writer.WriteLine("  chat      Talk to JARVIS in natural language (needs OPENROUTER_API_KEY)");
+        writer.WriteLine("  telegram  Talk to JARVIS from your Telegram account (needs JARVIS_TELEGRAM_BOT_TOKEN and JARVIS_TELEGRAM_ALLOWED_USER_ID)");
         writer.WriteLine("  tasks     Show stored Tasks and which ones are still open (read-only)");
     }
 }

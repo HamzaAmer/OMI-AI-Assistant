@@ -18,7 +18,7 @@ public static class ChatCommand
         TextWriter error,
         CancellationToken cancellationToken = default)
     {
-        if (!LlmSettings.TryLoad(getEnvironmentVariable, out var settings, out var problem))
+        if (!LlmSettings.TryLoadSelected(getEnvironmentVariable, out var settings, out var problem))
         {
             error.WriteLine(problem);
             return 1;

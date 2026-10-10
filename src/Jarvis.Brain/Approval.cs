@@ -4,7 +4,7 @@ using System.Text;
 namespace Jarvis.Brain;
 
 /// <summary>What the owner is shown when a tool needs approval. It is bound to one call by <see cref="CallId"/> and <see cref="Fingerprint"/>.</summary>
-public sealed record ApprovalRequest(string CallId, string ToolName, string Description, string ArgumentsDisplay, string Fingerprint);
+public sealed record ApprovalRequest(string CallId, string ToolName, string Description, string ArgumentsDisplay, string Fingerprint, string CanonicalArguments = "{}");
 
 /// <summary>
 /// The owner's answer. It names the exact call and arguments it answers, so an answer to one request can never approve another:
