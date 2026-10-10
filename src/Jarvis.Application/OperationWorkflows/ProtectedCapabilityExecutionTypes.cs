@@ -27,6 +27,19 @@ public enum CapabilityAuditStatus
     GapUnrecorded,
 }
 
+/// <summary>What an applied execution result rests on.</summary>
+public enum ExecutionBasis
+{
+    /// <summary>The Runtime returned an authoritative outcome with its evidence.</summary>
+    RuntimeOutcome,
+
+    /// <summary>
+    /// The Runtime faulted or was cancelled after being invoked, so whether an effect occurred is uncertain. The result is the
+    /// Core Unknown Outcome, and there is no execution evidence.
+    /// </summary>
+    RuntimeFaultEffectUncertain,
+}
+
 /// <summary>
 /// The explicit outcome of a protected capability execution. Audit status, execution outcome, domain completion and event
 /// publication are reported independently. Expected outcomes are results, never exceptions.
@@ -78,12 +91,18 @@ public abstract record ProtectedExecutionResult
     /// The Runtime returned an authoritative outcome and the domain completion was persisted. <see cref="Completion"/> is the
     /// shared completion result (including its own event publication outcome).
     /// </summary>
-    public sealed record Executed(ExecutionResult Execution, EvidenceReference ExecutionEvidence, OperationWorkflowResult Completion) : ProtectedExecutionResult;
+    public sealed record Executed(ExecutionResult Execution, EvidenceReference? ExecutionEvidence, OperationWorkflowResult Completion) : ProtectedExecutionResult
+    {
+        public ExecutionBasis Basis { get; init; } = ExecutionBasis.RuntimeOutcome;
+    }
 
     /// <summary>
     /// The Runtime returned an authoritative outcome, but persisting its completion conflicted or was refused. The side effect is
     /// NOT repeated and nothing is retried here; the outcome is recoverable through the result port and the ordinary completion
     /// workflow. <see cref="Reason"/> says why persistence did not happen.
     /// </summary>
-    public sealed record ExecutedCompletionPending(ExecutionResult Execution, EvidenceReference ExecutionEvidence, OperationWorkflowResult Reason) : ProtectedExecutionResult;
+    public sealed record ExecutedCompletionPending(ExecutionResult Execution, EvidenceReference? ExecutionEvidence, OperationWorkflowResult Reason) : ProtectedExecutionResult
+    {
+        public ExecutionBasis Basis { get; init; } = ExecutionBasis.RuntimeOutcome;
+    }
 }

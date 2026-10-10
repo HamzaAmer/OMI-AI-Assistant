@@ -56,6 +56,8 @@ public class ProtectedCapabilityExecutionTests
         public bool PolicyThrows;
         public CapabilityExecutionResult RuntimeAnswer = new CapabilityExecutionResult.Outcome(ExecutionResult.Success(), ExecEvidence);
         public bool RuntimeThrows;
+        public bool RuntimeCancels;
+        public bool PolicyCancels;
         public OperationAttemptResult Recoverable = new OperationAttemptResult.Unavailable();
         public Timestamp Now = new(900);
         public readonly List<CapabilityAuditIntent> Intents = [];
@@ -196,6 +198,7 @@ public class ProtectedCapabilityExecutionTests
             {
                 r.Log.Add("policy");
                 r.PolicyRequests.Add(request);
+                if (r.PolicyCancels) throw new OperationCanceledException(cancellationToken);
                 if (r.PolicyThrows) throw new IOException("pdp down");
                 return Task.FromResult(r.Decision);
             }
@@ -207,6 +210,7 @@ public class ProtectedCapabilityExecutionTests
             {
                 r.Log.Add("runtime");
                 r.RuntimeRequests.Add(request);
+                if (r.RuntimeCancels) throw new OperationCanceledException(cancellationToken);
                 if (r.RuntimeThrows) throw new IOException("runtime fault");
                 return Task.FromResult(r.RuntimeAnswer);
             }
@@ -404,18 +408,6 @@ public class ProtectedCapabilityExecutionTests
             Assert.True(rig.Log.IndexOf("auditIntent") < rig.Log.IndexOf("auditCompletion"), name);
             Assert.Equal(IntentRef, rig.Completions[0].Intent);
         }
-    }
-
-    [Fact]
-    public async Task A_runtime_fault_closes_the_audit_intent_and_propagates_without_reading_it_as_nothing_happened()
-    {
-        var rig = Fresh();
-        rig.RuntimeThrows = true;
-        await Assert.ThrowsAsync<IOException>(() => rig.Protected().ExecuteProtectedCapabilityAsync(Req()));
-        Assert.Equal(CapabilityAuditOutcome.RuntimeFaultedEffectUncertain, Assert.Single(rig.Completions).Outcome);
-        Assert.Single(rig.RuntimeRequests);
-        Assert.Empty(rig.OperationSaves);
-        Assert.Empty(rig.Commits);
     }
 
     [Fact]
@@ -664,6 +656,197 @@ public class ProtectedCapabilityExecutionTests
             Assert.Equal(Principal, e.InitiatingPrincipal);
         });
         Assert.True(rig.Log.IndexOf("saveOperation") < rig.Log.IndexOf("materialize"));
+    }
+
+    // ---- runtime fault / cancellation after invocation ----
+
+    private static void Fault(Rig rig, bool cancel)
+    {
+        if (cancel) rig.RuntimeCancels = true; else rig.RuntimeThrows = true;
+    }
+
+    private static CancellationToken Cancelled()
+    {
+        var cts = new CancellationTokenSource();
+        cts.Cancel();
+        return cts.Token;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_runtime_fault_or_cancellation_after_invocation_becomes_core_unknown_outcome(bool cancel)
+    {
+        var rig = Fresh();
+        Fault(rig, cancel);
+        var token = cancel ? Cancelled() : CancellationToken.None;
+        var r = Assert.IsType<ProtectedExecutionResult.Executed>(await rig.Protected().ExecuteProtectedCapabilityAsync(Req(), token));
+
+        Assert.Same(FailureClass.UnknownOutcome, r.Execution.Classification);
+        Assert.True(r.Execution.IsUnknownOutcome);
+        Assert.Equal(ExecutionBasis.RuntimeFaultEffectUncertain, r.Basis);
+        Assert.Null(r.ExecutionEvidence);
+
+        // The exception did not escape; the attempt is concluded and the Operation is blocked until reconciled.
+        var done = Assert.IsType<OperationWorkflowResult.CompletedAwaitingOutcomeReconciliation>(r.Completion);
+        Assert.Null(done.Operation.ActiveAttempt);
+        Assert.Same(FailureClass.UnknownOutcome, done.Operation.CompletedAttempts[0].Result.Classification);
+        Assert.True(done.Operation.HasUnresolvedUnknownOutcome);
+        Assert.Contains(done.Facts, f => f is UnknownOutcomeRecorded);
+        Assert.Single(rig.RuntimeRequests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_runtime_fault_moves_the_running_task_atomically_to_waiting_for_outcome_reconciliation(bool cancel)
+    {
+        var rig = Fresh();
+        Fault(rig, cancel);
+        var r = Assert.IsType<ProtectedExecutionResult.Executed>(
+            await rig.Protected().ExecuteProtectedCapabilityAsync(Req(), cancel ? Cancelled() : CancellationToken.None));
+        var done = Assert.IsType<OperationWorkflowResult.CompletedAwaitingOutcomeReconciliation>(r.Completion);
+        Assert.Same(TaskState.Waiting, done.Task.State);
+        Assert.Same(WaitReason.OutcomeReconciliation, done.Task.WaitReason);
+        Assert.Null(done.Task.ActiveAttempt);
+        var commit = Assert.Single(rig.Commits);
+        Assert.Same(rig.LoadedOpToken, commit.OpRevision);
+        Assert.Same(rig.LoadedTaskToken, commit.TaskRevision);
+        Assert.Empty(rig.OperationSaves);
+        Assert.Equal(0, rig.TaskWrites);
+
+        // No execution evidence was invented: the Task change carries no cause.
+        Assert.Null(done.Facts.OfType<TaskStateChanged>().Single().Cause);
+        Assert.Equal([typeof(OperationAttemptConcluded), typeof(UnknownOutcomeRecorded), typeof(ExecutionAttemptEnded), typeof(TaskStateChanged)],
+            done.Facts.Select(f => f.GetType()).ToArray());
+        Assert.IsType<EventPublicationResult.Published>(done.Publication);
+        Assert.Equal(4, rig.Published.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_runtime_fault_never_calls_the_runtime_again_or_retries_the_side_effect(bool cancel)
+    {
+        var rig = Fresh();
+        Fault(rig, cancel);
+        await rig.Protected().ExecuteProtectedCapabilityAsync(Req(), cancel ? Cancelled() : CancellationToken.None);
+        Assert.Single(rig.RuntimeRequests);
+        Assert.Equal(1, rig.Log.Count(e => e == "runtime"));
+        Assert.Equal(0, rig.AttemptIdsGenerated);
+        Assert.Equal(1, rig.LoadOperationCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_runtime_fault_attempts_audit_completion_and_a_gap_if_completion_fails(bool cancel)
+    {
+        var closed = Fresh();
+        Fault(closed, cancel);
+        var a = Assert.IsType<ProtectedExecutionResult.Executed>(
+            await closed.Protected().ExecuteProtectedCapabilityAsync(Req(), cancel ? Cancelled() : CancellationToken.None));
+        var completion = Assert.Single(closed.Completions);
+        Assert.Equal(CapabilityAuditOutcome.RuntimeFaultedEffectUncertain, completion.Outcome);
+        Assert.Same(FailureClass.UnknownOutcome, completion.Result!.Classification);
+        Assert.Null(completion.ExecutionEvidence);
+        Assert.Equal(IntentRef, completion.Intent);
+        Assert.Equal(CapabilityAuditStatus.Closed, a.Audit);
+        Assert.Empty(closed.Gaps);
+
+        var gap = Fresh();
+        Fault(gap, cancel);
+        gap.CompletionResult = new AuditRecordResult.Unavailable();
+        var b = Assert.IsType<ProtectedExecutionResult.Executed>(
+            await gap.Protected().ExecuteProtectedCapabilityAsync(Req(), cancel ? Cancelled() : CancellationToken.None));
+        Assert.Equal(CapabilityAuditStatus.GapRecorded, b.Audit);
+        Assert.Equal(IntentRef, Assert.Single(gap.Gaps).Intent);
+        Assert.IsType<OperationWorkflowResult.CompletedAwaitingOutcomeReconciliation>(b.Completion);
+
+        var lost = Fresh();
+        Fault(lost, cancel);
+        lost.CompletionResult = new AuditRecordResult.Unavailable();
+        lost.GapResult = new AuditRecordResult.Unavailable();
+        var c = Assert.IsType<ProtectedExecutionResult.Executed>(
+            await lost.Protected().ExecuteProtectedCapabilityAsync(Req(), cancel ? Cancelled() : CancellationToken.None));
+        Assert.Equal(CapabilityAuditStatus.GapUnrecorded, c.Audit);
+        Assert.IsType<OperationWorkflowResult.CompletedAwaitingOutcomeReconciliation>(c.Completion);
+    }
+
+    [Theory]
+    [InlineData("task")]
+    [InlineData("operation")]
+    public async Task A_conflict_after_a_runtime_fault_does_not_replay_the_runtime_and_exposes_pending_persistence(string conflict)
+    {
+        var rig = Fresh();
+        rig.RuntimeThrows = true;
+        if (conflict == "task") rig.CurrentTaskToken = new TaskToken(); else rig.CurrentOpToken = new OpToken();
+        var r = Assert.IsType<ProtectedExecutionResult.ExecutedCompletionPending>(await rig.Protected().ExecuteProtectedCapabilityAsync(Req()));
+        Assert.Same(FailureClass.UnknownOutcome, r.Execution.Classification);
+        Assert.Equal(ExecutionBasis.RuntimeFaultEffectUncertain, r.Basis);
+        Assert.Null(r.ExecutionEvidence);
+        Assert.True(r.Reason is OperationWorkflowResult.TaskRevisionConflict or OperationWorkflowResult.OperationConflict);
+        Assert.Single(rig.RuntimeRequests);
+        Assert.Single(rig.Commits);
+        Assert.Equal(0, rig.PublishCalls);
+        Assert.Equal(1, rig.LoadOperationCalls);
+        Assert.Equal(CapabilityAuditStatus.Closed, r.Audit);
+    }
+
+    [Fact]
+    public async Task A_non_running_task_never_reaches_the_runtime_so_no_fault_can_occur_there()
+    {
+        var paused = new Rig().With(
+            new TaskSnapshot(Id, TaskState.Paused, null, null, null, [new EndedExecutionAttempt(ExecAttempt, AttemptTerminationReason.Paused)]), InFlight());
+        paused.RuntimeThrows = true;
+        Assert.IsType<ProtectedExecutionResult.TaskNotRunning>(await paused.Protected().ExecuteProtectedCapabilityAsync(Req()));
+        Assert.Empty(paused.RuntimeRequests);
+    }
+
+    [Fact]
+    public async Task Unavailable_before_execution_stays_distinct_and_leaves_the_attempt_active()
+    {
+        var rig = Fresh();
+        rig.RuntimeAnswer = new CapabilityExecutionResult.UnavailableBeforeExecution();
+        var r = Assert.IsType<ProtectedExecutionResult.RuntimeUnavailableBeforeExecution>(await rig.Protected().ExecuteProtectedCapabilityAsync(Req()));
+        Assert.Empty(rig.OperationSaves);
+        Assert.Empty(rig.Commits);
+        Assert.Equal(0, rig.PublishCalls);
+        Assert.Single(rig.RuntimeRequests);
+        Assert.Equal(CapabilityAuditStatus.Closed, r.Audit);
+    }
+
+    [Fact]
+    public async Task Cancellation_before_runtime_invocation_still_cancels_normally_and_closes_the_intent()
+    {
+        var rig = Fresh();
+        rig.PolicyCancels = true;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rig.Protected().ExecuteProtectedCapabilityAsync(Req(), Cancelled()));
+        Assert.Empty(rig.RuntimeRequests);
+        Assert.Empty(rig.OperationSaves);
+        Assert.Empty(rig.Commits);
+        Assert.Equal(CapabilityAuditOutcome.PolicyUnavailable, Assert.Single(rig.Completions).Outcome);
+    }
+
+    [Fact]
+    public async Task Cancellation_after_a_runtime_outcome_does_not_lose_the_outcome()
+    {
+        var rig = Fresh();
+        rig.RuntimeAnswer = Outcome(ExecutionResult.Success());
+        var r = Assert.IsType<ProtectedExecutionResult.Executed>(await rig.Protected().ExecuteProtectedCapabilityAsync(Req(), Cancelled()));
+        Assert.True(r.Execution.IsSuccess);
+        Assert.Equal(ExecutionBasis.RuntimeOutcome, r.Basis);
+        Assert.Single(rig.OperationSaves);
+    }
+
+    [Fact]
+    public void Diagnostics_are_not_carried_into_results_or_audit_contracts()
+    {
+        var names = typeof(ProtectedExecutionResult).GetNestedTypes().SelectMany(t => t.GetProperties()).Select(p => p.PropertyType).ToArray();
+        Assert.DoesNotContain(typeof(Exception), names);
+        var audit = typeof(CapabilityAuditCompletion).GetProperties().Select(p => p.PropertyType).ToArray();
+        Assert.DoesNotContain(typeof(Exception), audit);
+        Assert.DoesNotContain(typeof(string), audit);
     }
 
     // ---- boundaries ----

@@ -16,7 +16,9 @@ namespace Jarvis.Application.OperationWorkflows;
 /// applied through the same shared completion coordinator the result-port workflow uses. If that persistence conflicts, the
 /// Runtime is never called again and nothing is retried: the outcome stays recoverable through the result port. The application
 /// never performs the side effect, never reclassifies the Runtime's result and never mints another attempt identity. A Runtime
-/// exception is never read as "nothing happened": the audit intent is closed and the exception propagates.
+/// exception or cancellation after the call is never read as "nothing happened": only UnavailableBeforeExecution proves that. It becomes
+/// Core Unknown Outcome (no execution evidence, no exception details) and takes the same shared completion path, run to completion
+/// even if the caller cancelled.
 /// </summary>
 public sealed class ProtectedCapabilityExecutionService
 {
@@ -105,10 +107,12 @@ public sealed class ProtectedCapabilityExecutionService
         }
 
         var intentRef = recorded.Reference;
-        Task<CapabilityAuditStatus> Close(CapabilityAuditOutcome outcome, ExecutionResult? result = null, EvidenceReference? evidence = null) =>
-            RecordClosure(intentRef, taskId, operationId, active.Id, invocation, outcome, result, evidence, cancellationToken);
+        Task<CapabilityAuditStatus> Close(
+            CapabilityAuditOutcome outcome, ExecutionResult? result, EvidenceReference? evidence, CancellationToken token) =>
+            RecordClosure(intentRef, taskId, operationId, active.Id, invocation, outcome, result, evidence, token);
 
-        // A Policy Engine that cannot answer (or throws) creates no authority; nothing has been dispatched yet.
+        // A Policy Engine that cannot answer (or throws) creates no authority; nothing has been dispatched yet. Cancellation here is
+        // an ordinary cancellation, but the durable intent is still closed first.
         CapabilityPolicyDecision decision;
         try
         {
@@ -116,7 +120,12 @@ public sealed class ProtectedCapabilityExecutionService
                 new CapabilityPolicyRequest(taskId, operationId, active.Id, invocation, request.Actor, request.InitiatingPrincipal, intentRef),
                 cancellationToken);
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await Close(CapabilityAuditOutcome.PolicyUnavailable, null, null, CancellationToken.None);
+            throw;
+        }
+        catch (Exception)
         {
             decision = new CapabilityPolicyDecision.Unavailable();
         }
@@ -128,15 +137,20 @@ public sealed class ProtectedCapabilityExecutionService
                 // A definitive denial is a Core Policy failure with no external effect; the attempt is completed through the
                 // shared completion, like any known outcome.
                 var denied = ExecutionResult.Classified(FailureClass.PolicyFailure);
-                var deniedAudit = await Close(CapabilityAuditOutcome.PolicyDenied, denied);
+                var deniedAudit = await Close(CapabilityAuditOutcome.PolicyDenied, denied, null, cancellationToken);
                 var completion = await _completion.CompleteAsync(request, operation, task, active, denied, null, cancellationToken);
                 return new ProtectedExecutionResult.PolicyDenied(completion) { Audit = deniedAudit };
             }
 
-            return new ProtectedExecutionResult.PolicyUnavailable { Audit = await Close(CapabilityAuditOutcome.PolicyUnavailable) };
+            return new ProtectedExecutionResult.PolicyUnavailable
+            {
+                Audit = await Close(CapabilityAuditOutcome.PolicyUnavailable, null, null, cancellationToken),
+            };
         }
 
-        // The Runtime is the final enforcement point. Its answer is taken as it is.
+        // The Runtime is the final enforcement point. From here on an exception or a cancellation is NOT proof that nothing happened:
+        // only the explicit UnavailableBeforeExecution result is. Everything after the call therefore runs to completion with
+        // CancellationToken.None, so the outcome (or the uncertainty) can always be recorded.
         CapabilityExecutionResult executed;
         try
         {
@@ -145,28 +159,34 @@ public sealed class ProtectedCapabilityExecutionService
                     taskId, operationId, active.Id, invocation, request.Actor, request.InitiatingPrincipal, allow.Authorization, intentRef),
                 cancellationToken);
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception)
         {
-            // Not an answer: the effect may or may not have happened. Never read as "nothing happened" and never reclassified here.
-            await Close(CapabilityAuditOutcome.RuntimeFaultedEffectUncertain);
-            throw;
+            // Effect status is uncertain: Core Unknown Outcome, with no execution evidence and no exception details.
+            var uncertain = ExecutionResult.Classified(FailureClass.UnknownOutcome);
+            var faultAudit = await Close(CapabilityAuditOutcome.RuntimeFaultedEffectUncertain, uncertain, null, CancellationToken.None);
+            var faultCompletion = await _completion.CompleteAsync(request, operation, task, active, uncertain, null, CancellationToken.None);
+            return Applied(uncertain, null, faultCompletion, faultAudit, ExecutionBasis.RuntimeFaultEffectUncertain);
         }
 
         if (executed is not CapabilityExecutionResult.Outcome outcome)
         {
             return new ProtectedExecutionResult.RuntimeUnavailableBeforeExecution
             {
-                Audit = await Close(CapabilityAuditOutcome.RuntimeUnavailableBeforeExecution),
+                Audit = await Close(CapabilityAuditOutcome.RuntimeUnavailableBeforeExecution, null, null, cancellationToken),
             };
         }
 
         // Audit closes first, but whatever happens there the authoritative outcome is applied to the Operation next.
-        var audit = await Close(CapabilityAuditOutcome.Executed, outcome.Result, outcome.ExecutionEvidence);
-        var applied = await _completion.CompleteAsync(request, operation, task, active, outcome.Result, outcome.ExecutionEvidence, cancellationToken);
-        return applied is OperationWorkflowResult.Completed or OperationWorkflowResult.CompletedAwaitingOutcomeReconciliation or OperationWorkflowResult.CompletedWithUnreconciledOutcome
-            ? new ProtectedExecutionResult.Executed(outcome.Result, outcome.ExecutionEvidence, applied) { Audit = audit }
-            : new ProtectedExecutionResult.ExecutedCompletionPending(outcome.Result, outcome.ExecutionEvidence, applied) { Audit = audit };
+        var audit = await Close(CapabilityAuditOutcome.Executed, outcome.Result, outcome.ExecutionEvidence, CancellationToken.None);
+        var applied = await _completion.CompleteAsync(request, operation, task, active, outcome.Result, outcome.ExecutionEvidence, CancellationToken.None);
+        return Applied(outcome.Result, outcome.ExecutionEvidence, applied, audit, ExecutionBasis.RuntimeOutcome);
     }
+
+    private static ProtectedExecutionResult Applied(
+        ExecutionResult execution, EvidenceReference? evidence, OperationWorkflowResult completion, CapabilityAuditStatus audit, ExecutionBasis basis) =>
+        completion is OperationWorkflowResult.Completed or OperationWorkflowResult.CompletedAwaitingOutcomeReconciliation or OperationWorkflowResult.CompletedWithUnreconciledOutcome
+            ? new ProtectedExecutionResult.Executed(execution, evidence, completion) { Audit = audit, Basis = basis }
+            : new ProtectedExecutionResult.ExecutedCompletionPending(execution, evidence, completion) { Audit = audit, Basis = basis };
 
     // Completion evidence, or else an Audit Gap Incident. Every durable intent goes through here exactly once.
     private async Task<CapabilityAuditStatus> RecordClosure(
