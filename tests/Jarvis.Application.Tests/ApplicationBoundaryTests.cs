@@ -143,18 +143,21 @@ public class ApplicationBoundaryTests
     }
 
     [Fact]
-    public void Application_contains_only_ports_and_no_implementations()
+    public void Application_contains_only_ports_and_the_task_control_workflow_and_no_implementations()
     {
-        Assert.All(Public(App), t => Assert.Equal("Jarvis.Application.Ports", t.Namespace));
+        Assert.All(Public(App), t => Assert.Contains(t.Namespace, new[] { "Jarvis.Application.Ports", "Jarvis.Application.TaskControl" }));
         var ports = Public(App).Where(t => t.IsInterface).ToArray();
-        Assert.Equal(["IClock", "IEventPublisher", "IIdentityGenerator", "ITaskRepository"], ports.Select(p => p.Name).Order().ToArray());
+        Assert.Equal(["IAuditPort", "IClock", "IEventPublisher", "IIdentityGenerator", "IPolicyDecisionPort", "ITaskControlBoundaryPort", "ITaskRepository"], ports.Select(p => p.Name).Order().ToArray());
+        Assert.All(ports, p => Assert.Equal("Jarvis.Application.Ports", p.Namespace));
         Assert.DoesNotContain(App.GetTypes(), t => t.IsClass && !t.IsAbstract && ports.Any(p => p.IsAssignableFrom(t)));
     }
 
     [Fact]
-    public void Policy_and_Audit_ports_are_deferred()
+    public void Policy_and_audit_ports_exist_only_in_Application_and_Core_knows_neither()
     {
-        Assert.DoesNotContain(App.GetTypes(), t => t.Name.Contains("Policy") || t.Name.Contains("Audit"));
+        Assert.Same(App, typeof(IPolicyDecisionPort).Assembly);
+        Assert.Same(App, typeof(IAuditPort).Assembly);
+        Assert.DoesNotContain(Public(Core), t => t.Name.Contains("Audit") || t.Name.Contains("PolicyDecision") || t.Name.Contains("Policy") && t.IsInterface);
     }
 
     [Fact]
