@@ -28,7 +28,7 @@
 
 **RFC-0004: ACCEPTED — FROZEN.**
 
-**Application foundation: COMPLETE.** Code is in `src/Jarvis.Application`, tests in `tests/Jarvis.Application.Tests`. Implemented ports: Clock, Identity Generation, Task Repository, Event Publication, Policy Decision, Audit, Task Control Boundary, Event Payload. Implemented Application flows: Task Control (PAUSE / RESUME / CANCEL), Core Fact Envelope Mapping, Event Publication.
+**Application foundation: COMPLETE.** Code is in `src/Jarvis.Application`, tests in `tests/Jarvis.Application.Tests`. Implemented ports: Clock, Identity Generation, Task Repository, Event Publication, Policy Decision, Audit, Task Control Boundary, Event Payload, Task Executor Assignment, Task Readiness Decision. Implemented Application workflows: Task Control (PAUSE / RESUME / CANCEL), Event Publication, Task Creation, Task Readiness, Task Execution Start.
 
 Frozen means the frozen decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
 

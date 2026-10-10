@@ -145,9 +145,9 @@ public class ApplicationBoundaryTests
     [Fact]
     public void Application_contains_only_ports_and_the_task_control_workflow_and_no_implementations()
     {
-        Assert.All(Public(App), t => Assert.Contains(t.Namespace, new[] { "Jarvis.Application.Ports", "Jarvis.Application.TaskControl", "Jarvis.Application.Events" }));
+        Assert.All(Public(App), t => Assert.Contains(t.Namespace, new[] { "Jarvis.Application.Ports", "Jarvis.Application.TaskControl", "Jarvis.Application.Events", "Jarvis.Application.TaskWorkflows" }));
         var ports = Public(App).Where(t => t.IsInterface).ToArray();
-        Assert.Equal(["IAuditPort", "IClock", "IEventPayloadMaterializer", "IEventPublisher", "IIdentityGenerator", "IPolicyDecisionPort", "ITaskControlBoundaryPort", "ITaskRepository"], ports.Select(p => p.Name).Order().ToArray());
+        Assert.Equal(["IAuditPort", "IClock", "IEventPayloadMaterializer", "IEventPublisher", "IIdentityGenerator", "IPolicyDecisionPort", "ITaskControlBoundaryPort", "ITaskExecutorAssignmentPort", "ITaskReadinessDecisionPort", "ITaskRepository"], ports.Select(p => p.Name).Order().ToArray());
         Assert.All(ports, p => Assert.Equal("Jarvis.Application.Ports", p.Namespace));
         Assert.DoesNotContain(App.GetTypes(), t => t.IsClass && !t.IsAbstract && ports.Any(p => p.IsAssignableFrom(t)));
     }
