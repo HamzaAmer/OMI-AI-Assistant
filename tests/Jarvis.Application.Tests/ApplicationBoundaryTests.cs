@@ -147,7 +147,7 @@ public class ApplicationBoundaryTests
     {
         Assert.All(Public(App), t => Assert.Contains(t.Namespace, new[] { "Jarvis.Application.Ports", "Jarvis.Application.TaskControl", "Jarvis.Application.Events", "Jarvis.Application.TaskWorkflows", "Jarvis.Application.OperationWorkflows" }));
         var ports = Public(App).Where(t => t.IsInterface).ToArray();
-        Assert.Equal(["IAuditPort", "IClock", "IEventPayloadMaterializer", "IEventPublisher", "IIdentityGenerator", "IOperationAttemptResultPort", "IOperationOutcomeReconciliationPort", "IOperationRepository", "IOperationRequirementQueryPort", "IOperationRetryPolicyPort", "IOperationRetrySafetyPort", "IOperationTaskCommitPort", "IPolicyDecisionPort", "ITaskControlBoundaryPort", "ITaskExecutorAssignmentPort", "ITaskReadinessDecisionPort", "ITaskRepository"], ports.Select(p => p.Name).Order().ToArray());
+        Assert.Equal(["IAuditPort", "ICapabilityAuditPort", "ICapabilityPolicyDecisionPort", "ICapabilityRuntimePort", "IClock", "IEventPayloadMaterializer", "IEventPublisher", "IIdentityGenerator", "IOperationAttemptResultPort", "IOperationCapabilityIntentPort", "IOperationOutcomeReconciliationPort", "IOperationRepository", "IOperationRequirementQueryPort", "IOperationRetryPolicyPort", "IOperationRetrySafetyPort", "IOperationTaskCommitPort", "IPolicyDecisionPort", "ITaskControlBoundaryPort", "ITaskExecutorAssignmentPort", "ITaskReadinessDecisionPort", "ITaskRepository"], ports.Select(p => p.Name).Order().ToArray());
         Assert.All(ports, p => Assert.Equal("Jarvis.Application.Ports", p.Namespace));
         Assert.DoesNotContain(App.GetTypes(), t => t.IsClass && !t.IsAbstract && ports.Any(p => p.IsAssignableFrom(t)));
     }
