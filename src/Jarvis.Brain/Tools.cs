@@ -42,7 +42,19 @@ public sealed class ToolArguments
 {
     private readonly SortedDictionary<string, object> _values;
 
-    internal ToolArguments(SortedDictionary<string, object> values) => _values = values;
+    internal ToolArguments(SortedDictionary<string, object> values, string? approvalFingerprint = null)
+    {
+        _values = values;
+        ApprovalFingerprint = approvalFingerprint;
+    }
+
+    /// <summary>
+    /// Set by the Brain, and only after the owner approved exactly this call: the fingerprint of the approved tool and arguments.
+    /// An executor of a reversible action can check it to know the call really passed the approval gate. Null if it did not.
+    /// </summary>
+    public string? ApprovalFingerprint { get; }
+
+    internal ToolArguments WithApproval(string fingerprint) => new(_values, fingerprint);
 
     public string? GetString(string name) => _values.TryGetValue(name, out var v) ? (string)v : null;
 

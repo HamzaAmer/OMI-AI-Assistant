@@ -8,6 +8,8 @@ namespace Jarvis.Infrastructure.Windows;
 /// The explicit Windows tool set. Read-only tools run automatically; the two reversible tools always need the owner's approval
 /// (enforced by the Brain from the classification declared here, not by the model). There is no shell, PowerShell, command prompt,
 /// arbitrary path, arbitrary PID, file write, shutdown or other destructive tool. Process command lines are never read.
+/// The reversible tools never touch Windows here: after the owner approves, their executor hands the exact approved call to the
+/// protected Application path (policy, audit, capability runtime). Only these registry-side checks, which change nothing, run first.
 /// </summary>
 public static class WindowsTools
 {
@@ -22,9 +24,14 @@ public static class WindowsTools
     public const int MaxProcessLimit = 30;
     public const int MaxPidsReported = 10;
 
-    public static ToolRegistry CreateRegistry(ISystemStatusProvider systemStatus, IProcessOperations? processes = null, int? ownProcessId = null)
+    public static ToolRegistry CreateRegistry(
+        ISystemStatusProvider systemStatus,
+        IReversibleActionExecutor reversibleActions,
+        IProcessOperations? processes = null,
+        int? ownProcessId = null)
     {
         ArgumentNullException.ThrowIfNull(systemStatus);
+        ArgumentNullException.ThrowIfNull(reversibleActions);
         var ops = processes ?? new SystemProcessOperations();
         var ownPid = ownProcessId ?? Environment.ProcessId;
         var nameParameter = new ToolParameter("name", "Process name such as notepad or discord (no path, no extension needed).", ToolParameterKind.String, true, 64);
@@ -94,17 +101,7 @@ public static class WindowsTools
                 $"Open an application. Only these are supported: {string.Join(", ", ApplicationAllowlist.DisplayNames)}. Requires the owner's approval.",
                 [new ToolParameter("name", "Application name, for example Notepad, Calculator or File Explorer.", ToolParameterKind.String, true, 64)],
                 ToolSafety.ReversibleAction,
-                (args, _) =>
-                {
-                    var app = ApplicationAllowlist.Resolve(args.GetString("name"));
-                    if (app is null)
-                    {
-                        return Task.FromResult(ToolResult.Error("Unsupported application."));
-                    }
-
-                    ops.Start(app.ExecutablePath);
-                    return Task.FromResult(ToolResult.Ok(new { opened = app.DisplayName }));
-                },
+                (args, ct) => reversibleActions.ExecuteAsync(OpenApplication, args, ct),
                 args => $"Open the application '{ApplicationAllowlist.Resolve(args.GetString("name"))?.DisplayName ?? args.GetString("name")}'",
                 (args, _) => Task.FromResult<ToolResult?>(ApplicationAllowlist.Resolve(args.GetString("name")) is null
                     ? ToolResult.Error($"Unsupported application. Supported: {string.Join(", ", ApplicationAllowlist.DisplayNames)}.")
@@ -115,19 +112,7 @@ public static class WindowsTools
                 "Close (terminate) a running process by name. Requires the owner's approval. Refuses system, critical or ambiguous targets; never takes a PID.",
                 [nameParameter],
                 ToolSafety.ReversibleAction,
-                (args, _) =>
-                {
-                    var check = TerminationGuard.Check(args.GetString("name"), ops.Snapshot(), ownPid);
-                    if (check.Refusal is not null)
-                    {
-                        return Task.FromResult(check.Refusal);
-                    }
-
-                    var killed = ops.Terminate(check.Target!.Pid);
-                    return Task.FromResult(killed
-                        ? ToolResult.Ok(new { terminated = check.Target.Name, pid = check.Target.Pid })
-                        : ToolResult.Error("The process could not be terminated."));
-                },
+                (args, ct) => reversibleActions.ExecuteAsync(TerminateProcess, args, ct),
                 args => $"Terminate the process '{args.GetString("name")}'",
                 (args, _) => Task.FromResult(TerminationGuard.Check(args.GetString("name"), ops.Snapshot(), ownPid).Refusal)),
         ]);
@@ -154,6 +139,15 @@ public static class WindowsTools
     private sealed record DriveJson(string Drive, double TotalGb, double FreeGb, double UsedPercent);
 
     private sealed record StatusJson(string Machine, string Os, int LogicalProcessors, double UptimeHours, MemoryJson Memory, DriveJson[] Drives);
+}
+
+/// <summary>
+/// Carries out an owner-approved reversible action. The implementation must send it through the protected execution path; the Brain
+/// calls it only after the owner approved exactly this call, and stamps that approval on the arguments.
+/// </summary>
+public interface IReversibleActionExecutor
+{
+    Task<ToolResult> ExecuteAsync(string toolName, ToolArguments approvedArguments, CancellationToken cancellationToken = default);
 }
 
 /// <summary>A running process as the tools see it. No command line, ever.</summary>

@@ -138,6 +138,8 @@ public sealed class BrainService
                 {
                     return ToolResult.Error("The owner denied this action. It was not executed.");
                 }
+
+                arguments = arguments.WithApproval(fingerprint);
             }
 
             return await tool.Execute(arguments, cancellationToken);

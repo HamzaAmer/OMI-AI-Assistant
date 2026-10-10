@@ -12,7 +12,11 @@ Working now (local): a natural-language assistant. `dotnet run --project src/Jar
 - Tools: `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives` (read-only, run automatically); `open_application` (allowlist: Notepad, Calculator, File Explorer) and `terminate_process` (by name only) are reversible and need the owner approval `[y/N]` for each call.
 - Safety: the LLM never executes anything itself; the registry owns each tool safety class; the application, not the model, decides approval, and an approval is bound to the exact call and arguments. Destructive or high-risk capabilities are not implemented: no shell, PowerShell, arbitrary paths or PIDs, file writes, shutdown or registry access. System and critical processes, JARVIS itself and ambiguous targets are refused.
 
-Next target after this slice: Telegram as a transport for the SAME Brain and SAME tools, including remote approval buttons. No separate Telegram brain.
+**Protected device actions (v0.1).** Reversible actions (`open_application`, `terminate_process`) no longer run from the Brain. After the owner approves the exact call, they follow the frozen Application path: Owner Approval → Application Policy (local-owner policy) → durable Audit Intent → Capability Runtime / PEP → Windows → Completion / Recovery. Approval is necessary but not sufficient: Policy and the Runtime check again. Read-only inspection tools stay lightweight direct tools. The Brain does not directly control Windows side effects, and it still references no Application, Core or Infrastructure code.
+
+Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\JARVIS` (override with `JARVIS_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
+
+Next milestone after this fix: Telegram as a transport for the SAME Brain and SAME protected execution path, including remote approval buttons. No separate Telegram brain.
 
 Longer-term target: `Telegram → LLM → GetSystemStatus → Windows → Telegram Reply`.
 

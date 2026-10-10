@@ -41,3 +41,12 @@ bin/
 obj/
 *.user
 TestResults/
+
+# JARVIS local runtime data (database, audit trail, event log) - never committed
+.jarvis-data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+audit.jsonl
+events.jsonl

@@ -2,6 +2,7 @@ using Jarvis.Application.Ports;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Llm;
 using Jarvis.Infrastructure.Platform;
+using Jarvis.Infrastructure.Runtime;
 
 namespace Jarvis.Host;
 
@@ -30,6 +31,7 @@ public static class Program
                     Environment.GetEnvironmentVariable,
                     settings => new OpenRouterLlmClient(http, settings),
                     systemStatus,
+                    () => LocalRuntime.Create(LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable)).Executor,
                     Console.In,
                     Console.Out,
                     Console.Error,

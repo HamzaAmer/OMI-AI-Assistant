@@ -42,7 +42,7 @@ public class DependencyDirectionTests
     {
         var allowed = new[] { "Jarvis.Core", "Jarvis.Application", "Jarvis.Brain" };
         var external = References(typeof(SystemClock).Assembly)
-            .Where(n => !allowed.Contains(n) && !n.StartsWith("System.", StringComparison.Ordinal) && n != "netstandard" && n != "mscorlib" && n != "Microsoft.Win32.Primitives");
+            .Where(n => !allowed.Contains(n) && !n.StartsWith("System.", StringComparison.Ordinal) && n != "netstandard" && n != "mscorlib" && n != "Microsoft.Win32.Primitives" && n != "Microsoft.Data.Sqlite");
         Assert.Empty(external);
     }
 }

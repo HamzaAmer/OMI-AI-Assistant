@@ -12,6 +12,7 @@ public static class ChatCommand
         Func<string, string?> getEnvironmentVariable,
         Func<LlmSettings, ILlmClient> createLlm,
         ISystemStatusProvider systemStatus,
+        Func<IReversibleActionExecutor> createReversibleActions,
         TextReader input,
         TextWriter output,
         TextWriter error,
@@ -23,7 +24,7 @@ public static class ChatCommand
             return 1;
         }
 
-        var brain = new BrainService(createLlm(settings), WindowsTools.CreateRegistry(systemStatus), new ConsoleApprovalGate(input, output));
+        var brain = new BrainService(createLlm(settings), WindowsTools.CreateRegistry(systemStatus, createReversibleActions()), new ConsoleApprovalGate(input, output));
         await ChatLoop.RunAsync(brain, settings.Model, input, output, cancellationToken);
         return 0;
     }

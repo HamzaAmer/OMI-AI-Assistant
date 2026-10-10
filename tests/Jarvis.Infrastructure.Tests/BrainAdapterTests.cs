@@ -196,6 +196,17 @@ public class OpenRouterClientTests
     }
 }
 
+internal sealed class FakeExecutor : IReversibleActionExecutor
+{
+    public readonly List<(string Tool, string Canonical)> Calls = [];
+
+    public Task<ToolResult> ExecuteAsync(string toolName, ToolArguments approvedArguments, CancellationToken cancellationToken = default)
+    {
+        Calls.Add((toolName, approvedArguments.Canonical));
+        return Task.FromResult(ToolResult.Ok(new { executed = toolName }));
+    }
+}
+
 public class WindowsToolsTests
 {
     private sealed class FakeStatus : ISystemStatusProvider
@@ -232,7 +243,7 @@ public class WindowsToolsTests
     [Fact]
     public void The_tool_set_is_exactly_the_six_approved_tools_with_registry_owned_safety()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
         var expected = new Dictionary<string, ToolSafety>
         {
             ["get_system_status"] = ToolSafety.ReadOnlySafe,
@@ -248,7 +259,7 @@ public class WindowsToolsTests
     [Fact]
     public void There_is_no_shell_path_pid_or_destructive_tool_or_parameter()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
         string[] forbidden = ["shell", "powershell", "cmd", "exec", "execute", "run", "command", "delete", "remove", "format", "shutdown", "reboot", "registry", "install", "write", "download", "kill"];
         Assert.DoesNotContain(registry.Tools, t => t.Name.Split('_').Any(word => forbidden.Contains(word, StringComparer.OrdinalIgnoreCase)));
         Assert.DoesNotContain(registry.Tools.SelectMany(t => t.Parameters), p => new[] { "pid", "path", "command", "args", "arguments", "exe", "file" }.Contains(p.Name, StringComparer.OrdinalIgnoreCase));
@@ -258,7 +269,7 @@ public class WindowsToolsTests
     [Fact]
     public void Every_tool_schema_forbids_extra_properties()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
         foreach (var definition in registry.LlmDefinitions)
         {
             using var schema = JsonDocument.Parse(definition.ParametersSchemaJson);
@@ -270,7 +281,7 @@ public class WindowsToolsTests
     public async Task get_system_status_reuses_the_real_provider_and_returns_bounded_structured_data()
     {
         var status = new FakeStatus();
-        var registry = WindowsTools.CreateRegistry(status, new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(status, new FakeExecutor(), new FakeProcesses());
         var valid = Valid(registry, "get_system_status");
         var result = await valid.Tool.Execute(valid.Arguments, default);
         Assert.True(result.Success);
@@ -285,7 +296,7 @@ public class WindowsToolsTests
     public async Task list_fixed_drives_reuses_the_same_status_data()
     {
         var status = new FakeStatus();
-        var registry = WindowsTools.CreateRegistry(status, new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(status, new FakeExecutor(), new FakeProcesses());
         var valid = Valid(registry, "list_fixed_drives");
         var result = await valid.Tool.Execute(valid.Arguments, default);
         using var json = JsonDocument.Parse(result.Content);
@@ -297,7 +308,7 @@ public class WindowsToolsTests
     public async Task list_processes_is_bounded_sorted_grouped_and_has_no_command_lines()
     {
         var many = Enumerable.Range(1, 200).Select(i => new ProcessInfo($"proc{i % 100}", i, i * 1_048_576L, 1)).ToArray();
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeProcesses(many));
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(many));
 
         var defaultCall = Valid(registry, "list_processes");
         var result = await defaultCall.Tool.Execute(defaultCall.Arguments, default);
@@ -318,7 +329,7 @@ public class WindowsToolsTests
     [Fact]
     public async Task is_process_running_matches_by_normalized_name_and_reports_pids()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeProcesses(new ProcessInfo("Notepad", 111, 1, 1), new ProcessInfo("Notepad", 222, 1, 1), new ProcessInfo("calc", 5, 1, 1)));
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(new ProcessInfo("Notepad", 111, 1, 1), new ProcessInfo("Notepad", 222, 1, 1), new ProcessInfo("calc", 5, 1, 1)));
         var yes = Valid(registry, "is_process_running", "{\"name\":\"notepad.exe\"}");
         using var found = JsonDocument.Parse((await yes.Tool.Execute(yes.Arguments, default)).Content);
         Assert.True(found.RootElement.GetProperty("running").GetBoolean());
@@ -361,7 +372,8 @@ public class WindowsToolsTests
     public async Task Anything_outside_the_allowlist_is_refused_before_approval_and_never_started(string name)
     {
         var ops = new FakeProcesses();
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), ops);
+        var executor = new FakeExecutor();
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops);
         Assert.Null(ApplicationAllowlist.Resolve(name));
         var validation = registry.Validate(new ToolCall("1", "open_application", JsonSerializer.Serialize(new { name })));
         if (validation is ToolValidation.Valid valid)
@@ -376,16 +388,19 @@ public class WindowsToolsTests
     }
 
     [Fact]
-    public async Task open_application_starts_only_the_resolved_allowlisted_executable()
+    public async Task open_application_hands_the_approved_call_to_the_protected_executor_and_never_starts_windows_code_itself()
     {
         var ops = new FakeProcesses();
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), ops);
+        var executor = new FakeExecutor();
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops);
         var valid = Valid(registry, "open_application", "{\"name\":\"notepad\"}");
         Assert.Null(await valid.Tool.Precheck!(valid.Arguments, default));
         Assert.Contains("Notepad", valid.Tool.Describe(valid.Arguments));
         var result = await valid.Tool.Execute(valid.Arguments, default);
         Assert.True(result.Success);
-        Assert.Equal([ApplicationAllowlist.Resolve("notepad")!.ExecutablePath], ops.Started);
+        Assert.Equal([("open_application", valid.Arguments.Canonical)], executor.Calls);
+        Assert.Empty(ops.Started);
+        Assert.Empty(ops.Terminated);
     }
 
     [Theory]
@@ -456,27 +471,26 @@ public class WindowsToolsTests
     }
 
     [Fact]
-    public async Task terminate_process_acts_on_the_single_resolved_pid_only_and_refuses_before_approval_otherwise()
+    public async Task terminate_process_refuses_unsafe_targets_before_approval_and_never_kills_directly()
     {
         var ops = new FakeProcesses(new ProcessInfo("notepad", 10, 1, 1), new ProcessInfo("twice", 20, 1, 1), new ProcessInfo("twice", 21, 1, 1));
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), ops, ownProcessId: 999);
+        var executor = new FakeExecutor();
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops, ownProcessId: 999);
 
         var ambiguous = Valid(registry, "terminate_process", "{\"name\":\"twice\"}");
         Assert.NotNull(await ambiguous.Tool.Precheck!(ambiguous.Arguments, default));
-        var ambiguousResult = await ambiguous.Tool.Execute(ambiguous.Arguments, default);
-        Assert.False(ambiguousResult.Success);
-        Assert.Empty(ops.Terminated);
 
         var good = Valid(registry, "terminate_process", "{\"name\":\"notepad\"}");
         Assert.Null(await good.Tool.Precheck!(good.Arguments, default));
         Assert.True((await good.Tool.Execute(good.Arguments, default)).Success);
-        Assert.Equal([10], ops.Terminated);
+        Assert.Equal([("terminate_process", good.Arguments.Canonical)], executor.Calls);
+        Assert.Empty(ops.Terminated);
     }
 
     [Fact]
     public void The_model_cannot_pass_a_pid_to_terminate_process()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
         Assert.IsType<ToolValidation.Invalid>(registry.Validate(new ToolCall("1", "terminate_process", "{\"pid\":4}")));
         Assert.IsType<ToolValidation.Invalid>(registry.Validate(new ToolCall("1", "terminate_process", "{\"name\":\"a\",\"pid\":4}")));
     }
@@ -487,54 +501,6 @@ public class WindowsToolsTests
         var all = new SystemProcessOperations().Snapshot();
         Assert.Contains(all, p => p.Pid == Environment.ProcessId);
         Assert.DoesNotContain(typeof(ProcessInfo).GetProperties(), p => p.Name.Contains("Command", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact]
-    public async Task A_disposable_real_process_can_be_found_and_terminated_without_touching_anything_else()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        var ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
-        var unique = "jarvistest" + Guid.NewGuid().ToString("N")[..10];
-        var directory = Directory.CreateTempSubdirectory("jarvis-test-").FullName;
-        var copy = Path.Combine(directory, unique + ".exe");
-        File.Copy(ping, copy);
-        using var child = Process.Start(new ProcessStartInfo(copy, "-n 120 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
-        try
-        {
-            var ops = new SystemProcessOperations();
-            var registry = WindowsTools.CreateRegistry(new FakeStatus(), ops);
-
-            var running = Valid(registry, "is_process_running", JsonSerializer.Serialize(new { name = unique }));
-            using var found = JsonDocument.Parse((await running.Tool.Execute(running.Arguments, default)).Content);
-            Assert.True(found.RootElement.GetProperty("running").GetBoolean());
-            Assert.Equal(child.Id, found.RootElement.GetProperty("pids")[0].GetInt32());
-
-            var terminate = Valid(registry, "terminate_process", JsonSerializer.Serialize(new { name = unique }));
-            Assert.Null(await terminate.Tool.Precheck!(terminate.Arguments, default));
-            var result = await terminate.Tool.Execute(terminate.Arguments, default);
-            Assert.True(result.Success, result.Content);
-            Assert.True(child.WaitForExit(5000));
-            Assert.DoesNotContain(ops.Snapshot(), p => p.Pid == child.Id);
-        }
-        finally
-        {
-            if (!child.HasExited)
-            {
-                child.Kill();
-            }
-
-            try
-            {
-                Directory.Delete(directory, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
-        }
     }
 }
 
@@ -558,7 +524,7 @@ public class ChatTests
     {
         var error = new StringWriter();
         var code = await ChatCommand.RunAsync(_ => null, _ => throw new InvalidOperationException("no LLM must be created"), new NoStatus(),
-            new StringReader("hello\n"), new StringWriter(), error);
+            () => throw new InvalidOperationException("no runtime must be created"), new StringReader("hello\n"), new StringWriter(), error);
         Assert.Equal(1, code);
         Assert.Contains("OPENROUTER_API_KEY", error.ToString());
     }
@@ -571,6 +537,7 @@ public class ChatTests
             n => n == "OPENROUTER_API_KEY" ? "k" : null,
             _ => new ScriptedLlm("Hello owner", "Second answer"),
             new NoStatus(),
+            () => new FakeExecutor(),
             new StringReader("hi\n\nمرحبا\nexit\n"),
             output,
             new StringWriter());
@@ -589,7 +556,7 @@ public class ChatTests
     public async Task Chat_ends_cleanly_at_end_of_input()
     {
         var output = new StringWriter();
-        var code = await ChatCommand.RunAsync(n => n == "OPENROUTER_API_KEY" ? "k" : null, _ => new ScriptedLlm("x"), new NoStatus(), new StringReader(string.Empty), output, new StringWriter());
+        var code = await ChatCommand.RunAsync(n => n == "OPENROUTER_API_KEY" ? "k" : null, _ => new ScriptedLlm("x"), new NoStatus(), () => new FakeExecutor(), new StringReader(string.Empty), output, new StringWriter());
         Assert.Equal(0, code);
         Assert.Contains("Goodbye.", output.ToString());
     }
