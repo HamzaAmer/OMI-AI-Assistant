@@ -66,7 +66,8 @@ public sealed class LocalRuntime
 
         return new LocalRuntime
         {
-            Executor = new ProtectedActionService(tasks, operations, execution, ledger, invocations, ids),
+            Executor = new ProtectedActionService(
+                tasks, operations, execution, new TaskClosureService(store, store, new JournalAttemptResultPort(journal), clock, ids, events, environment), ledger, invocations, ids),
             Store = store,
             Journal = journal,
             Ledger = ledger,

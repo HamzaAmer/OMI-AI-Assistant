@@ -13,7 +13,7 @@ namespace Jarvis.Infrastructure.Llm;
 /// message safe to show. One conservative retry covers a network failure that happened before any response; a side-effect tool is
 /// never retried because this client only talks to the model.
 /// </summary>
-public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings) : ILlmClient
+public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, TimeSpan? requestTimeout = null) : ILlmClient
 {
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
 
@@ -24,7 +24,7 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings) :
         for (var attempt = 1; ; attempt++)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(RequestTimeout);
+            timeout.CancelAfter(requestTimeout ?? RequestTimeout);
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, settings.BaseUrl.TrimEnd('/') + "/chat/completions")

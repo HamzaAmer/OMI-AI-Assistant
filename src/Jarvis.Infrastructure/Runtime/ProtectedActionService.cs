@@ -23,6 +23,7 @@ public sealed class ProtectedActionService(
     TaskLifecycleService tasks,
     OperationWorkflowService operations,
     ProtectedCapabilityExecutionService execution,
+    TaskClosureService closure,
     OwnerApprovalLedger ledger,
     SqliteInvocationStore invocations,
     IIdentityGenerator identities) : IReversibleActionExecutor
@@ -83,21 +84,30 @@ public sealed class ProtectedActionService(
         }
 
         var result = await execution.ExecuteProtectedCapabilityAsync(new ExecuteProtectedCapabilityRequest(operationId, Actor, Owner) { Correlation = correlation }, cancellationToken);
-        return Describe(result, invocation);
+
+        // A one-action Task is closed by the Application once its Operation is completed with a known terminal outcome. An Unknown
+        // Outcome (the Task waits), a pending persistence, a denial, or a retryable failure never close it.
+        TaskLifecycleResult? closed = null;
+        if (result is ProtectedExecutionResult.Executed { Completion: OperationWorkflowResult.Completed })
+        {
+            closed = await closure.CloseAsync(new CloseTaskForOperationRequest(operationId, Actor, Owner) { Correlation = correlation }, cancellationToken);
+        }
+
+        return Describe(result, invocation, closed);
     }
 
     private static ToolResult Stopped(string step) =>
         ToolResult.Error($"Not executed: JARVIS could not finish {step}, so nothing was done on the computer.");
 
-    private static ToolResult Describe(ProtectedExecutionResult result, LocalCapabilityInvocation invocation)
+    private static ToolResult Describe(ProtectedExecutionResult result, LocalCapabilityInvocation invocation, TaskLifecycleResult? closed)
     {
         var audit = result.Audit?.ToString();
         switch (result)
         {
             case ProtectedExecutionResult.Executed executed:
-                return Outcome(executed.Execution, invocation, audit, "persisted", executed.Basis);
+                return Outcome(executed.Execution, invocation, audit, "persisted", TaskState(closed));
             case ProtectedExecutionResult.ExecutedCompletionPending pending:
-                return Outcome(pending.Execution, invocation, audit, "pending", pending.Basis);
+                return Outcome(pending.Execution, invocation, audit, "pending", "not closed: completion pending");
             case ProtectedExecutionResult.PolicyDenied:
                 return ToolResult.Error("Not executed: denied by policy.");
             case ProtectedExecutionResult.PolicyUnavailable:
@@ -111,11 +121,19 @@ public sealed class ProtectedActionService(
         }
     }
 
-    private static ToolResult Outcome(Jarvis.Core.Failure.ExecutionResult execution, LocalCapabilityInvocation invocation, string? audit, string completion, ExecutionBasis basis)
+    private static string TaskState(TaskLifecycleResult? closed) => closed switch
+    {
+        TaskLifecycleResult.Closed done => done.Task.State.Name,
+        null => "left as is",
+        TaskLifecycleResult.NotClosable blocked => $"left open ({blocked.Reason})",
+        _ => $"not closed ({closed.GetType().Name})",
+    };
+
+    private static ToolResult Outcome(Jarvis.Core.Failure.ExecutionResult execution, LocalCapabilityInvocation invocation, string? audit, string completion, string task)
     {
         if (execution.IsSuccess)
         {
-            return ToolResult.Ok(new { status = "success", action = invocation.Describe, recorded = completion, audit });
+            return ToolResult.Ok(new { status = "success", action = invocation.Describe, recorded = completion, task, audit });
         }
 
         if (execution.IsUnknownOutcome)

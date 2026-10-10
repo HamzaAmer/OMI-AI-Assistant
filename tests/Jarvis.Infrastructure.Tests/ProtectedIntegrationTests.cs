@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Jarvis.Application.Events;
 using Jarvis.Application.OperationWorkflows;
+using Jarvis.Application.TaskWorkflows;
 using Jarvis.Application.Ports;
 using Jarvis.Brain;
 using Jarvis.Core;
@@ -158,14 +159,21 @@ public class ProtectedBrainActionTests
         Assert.Equal("Executed", audit[1].GetProperty("outcome").GetString());
         Assert.Equal("SUCCESS", audit[1].GetProperty("result").GetString());
 
-        // The Application recorded the work: a RUNNING Task and a completed Operation attempt, plus the journal.
-        Assert.Equal(["RUNNING"], h.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
+        // The Application recorded the work: the one-action Task is closed (no attempt, no executor), plus a completed Operation attempt.
+        Assert.Equal(["SUCCEEDED"], h.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
+        Assert.Equal(["none|none"], h.Scalars("SELECT COALESCE(json_extract(json, '$.activeAttempt'), 'none') || '|' || COALESCE(json_extract(json, '$.executor'), 'none') FROM tasks"));
+        Assert.Equal(["1"], h.Scalars("SELECT json_array_length(json, '$.ended') FROM tasks"));
+        Assert.Contains("SUCCEEDED", LastTool(brain));
         var operation = SnapshotJson.OperationFromJson(h.Scalars("SELECT json FROM operations").Single());
         Assert.Single(operation.CompletedAttempts);
         Assert.Null(operation.ActiveAttempt);
         Assert.Equal(["completed"], h.Scalars("SELECT state FROM executions"));
         Assert.Equal(["OpenApplication"], h.Scalars("SELECT kind FROM invocations"));
         Assert.NotEmpty(h.EventLines);
+        var changed = h.EventLines.Select(l => JsonDocument.Parse(l).RootElement)
+            .Where(e => e.GetProperty("contractType").GetString() == "core.task.state-changed").Select(e => e.GetProperty("payload").GetProperty("To").GetProperty("Name").GetString()).ToArray();
+        Assert.Equal("SUCCEEDED", changed[^1]);
+        Assert.Single(h.Scalars("SELECT attempt_id FROM executions"));
     }
 
     [Fact]
@@ -181,6 +189,8 @@ public class ProtectedBrainActionTests
         Assert.Equal("TerminateProcess", audit[0].GetProperty("capability").GetString());
         Assert.Equal("notepad", audit[0].GetProperty("target").GetString());
         Assert.Equal(["intent", "completion"], audit.Select(a => a.GetProperty("record").GetString()!).ToArray());
+        Assert.Equal(["SUCCEEDED"], h.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
+        Assert.Equal(["none|none"], h.Scalars("SELECT COALESCE(json_extract(json, '$.activeAttempt'), 'none') || '|' || COALESCE(json_extract(json, '$.executor'), 'none') FROM tasks"));
     }
 
     [Fact]
@@ -258,6 +268,8 @@ public class ProtectedBrainActionTests
             .Select(a => a.GetProperty("outcome").GetString()!).ToArray();
         Assert.Equal(["RuntimeFaultedEffectUncertain"], outcomes);
         Assert.Equal(["started"], h.Scalars("SELECT state FROM executions"));
+        Assert.Equal(["none|none"], h.Scalars("SELECT COALESCE(json_extract(json, '$.activeAttempt'), 'none') || '|' || COALESCE(json_extract(json, '$.executor'), 'none') FROM tasks"));
+        Assert.Equal(0, h.EventLines.Count(l => JsonDocument.Parse(l).RootElement.GetProperty("payload").TryGetProperty("To", out var to) && to.GetProperty("Name").GetString() == "SUCCEEDED"));
     }
 
     [Fact]
@@ -290,6 +302,15 @@ public class ProtectedBrainActionTests
             new CompleteActiveOperationAttemptRequest(stillActive.Id, ActorIdentity.ForAgent(AgentId.Create("jarvis")), PrincipalId.Create("owner-local")));
         Assert.IsType<OperationWorkflowResult.Completed>(recovered);
         Assert.Single(h.Processes.Started);
+
+        // The Task was not closed while completion was pending; now that the result is applied it can be, still without a second effect.
+        Assert.Equal(["RUNNING"], h.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
+        var closure = new TaskClosureService(h.Runtime.Store, h.Runtime.Store, h.Runtime.ResultPort, new SystemClock(), ids, events, EnvironmentReference.Create("local"));
+        var closed = Assert.IsType<TaskLifecycleResult.Closed>(await closure.CloseAsync(
+            new CloseTaskForOperationRequest(stillActive.Id, ActorIdentity.ForAgent(AgentId.Create("jarvis")), PrincipalId.Create("owner-local"))));
+        Assert.Same(TaskState.Succeeded, closed.Task.State);
+        Assert.Single(h.Processes.Started);
+        Assert.Equal(["SUCCEEDED"], h.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
     }
 
     [Fact]
@@ -311,7 +332,10 @@ public class ProtectedBrainActionTests
             command.CommandText = "SELECT id FROM tasks";
             var taskId = TaskId.Create((string)command.ExecuteScalar()!);
             var loaded = Assert.IsType<TaskLoaded>(await reopened.Store.LoadAsync(taskId));
-            Assert.Same(TaskState.Running, loaded.Snapshot.State);
+            Assert.Same(TaskState.Succeeded, loaded.Snapshot.State);
+            Assert.Null(loaded.Snapshot.ActiveAttempt);
+            Assert.Null(loaded.Snapshot.Executor);
+            Assert.Single(loaded.Snapshot.EndedAttempts);
             Assert.Single(reopened.Store.OperationsOf(taskId));
             Assert.Equal(first.AuditLines, File.ReadAllLines(reopened.AuditPath));
             Assert.All(File.ReadAllLines(reopened.AuditPath), line => JsonDocument.Parse(line).Dispose());
@@ -375,6 +399,101 @@ public class ProtectedBrainActionTests
         var forged = await h.Runtime.Executor.ExecuteAsync("terminate_process", unapproved);
         Assert.False(forged.Success);
         Assert.Empty(h.Processes.Terminated);
+    }
+}
+
+public class TaskClosureIntegrationTests
+{
+    private sealed class ConflictingTasks(ITaskRepository inner) : ITaskRepository
+    {
+        public Task<TaskLoadResult> LoadAsync(TaskId taskId, CancellationToken cancellationToken = default) => inner.LoadAsync(taskId, cancellationToken);
+
+        public Task<TaskSaveResult> SaveAsync(TaskSnapshot snapshot, StateRevisionToken expectedRevision, CancellationToken cancellationToken = default) =>
+            Task.FromResult<TaskSaveResult>(new TaskSaveConflict(snapshot.Id));
+
+        public Task<TaskSaveResult> CreateAsync(TaskSnapshot snapshot, CancellationToken cancellationToken = default) => inner.CreateAsync(snapshot, cancellationToken);
+    }
+
+    [Fact]
+    public async Task A_task_closure_conflict_after_the_effect_repeats_nothing_keeps_the_result_and_is_reported_explicitly()
+    {
+        var directory = System.IO.Directory.CreateTempSubdirectory("jarvis-close-").FullName;
+        try
+        {
+            var processes = new RecordingProcesses();
+            var database = new SqliteDatabase(Path.Combine(directory, "jarvis.db"));
+            var store = new SqliteStateStore(database);
+            var journal = new ExecutionJournal(database);
+            var ledger = new OwnerApprovalLedger();
+            var invocations = new SqliteInvocationStore(database);
+            var clock = new SystemClock();
+            var ids = new GuidIdentityGenerator();
+            var environment = EnvironmentReference.Create("local");
+            var events = new EventPublicationCoordinator(ids, new JsonFactPayloadMaterializer(), new JsonlEventLog(Path.Combine(directory, "events.jsonl")));
+            var tasks = new TaskLifecycleService(store, clock, ids, new LocalReadinessPort(ledger), new SqliteRequirementQuery(store), new LocalExecutorAssignment(), events, environment);
+            var operations = new OperationWorkflowService(store, store, clock, ids, events, environment);
+            var execution = new ProtectedCapabilityExecutionService(
+                store, store, store, invocations, new JsonlAuditLog(Path.Combine(directory, "audit.jsonl")), new LocalOwnerPolicy(ledger),
+                new LocalCapabilityRuntime(processes, journal, ledger, 999), clock, ids, events, environment);
+            var closure = new TaskClosureService(new ConflictingTasks(store), store, new JournalAttemptResultPort(journal), clock, ids, events, environment);
+            var bridge = new ProtectedActionService(tasks, operations, execution, closure, ledger, invocations, ids);
+
+            var registry = WindowsTools.CreateRegistry(new StatusStub(), bridge, processes, 999);
+            var brain = new BrainService(
+                new ScriptLlm(new LlmResponse(null, [new ToolCall("c", "open_application", "{\"name\":\"notepad\"}")], null), new LlmResponse("ok", [], null)),
+                registry,
+                new AutoGate(true));
+            await brain.RespondAsync("open");
+
+            var tool = brain.History.Last(m => m.Role == ChatRole.Tool).Content!;
+            Assert.Single(processes.Started);
+            Assert.Contains("success", tool);
+            Assert.Contains("RepositoryConflict", tool);
+
+            // The Operation result is authoritative and complete; only the Task lifecycle stayed incomplete.
+            using var connection = database.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT json_extract(json, '$.state') FROM tasks";
+            Assert.Equal("RUNNING", (string)command.ExecuteScalar()!);
+            Assert.Equal("(RUNNING although its operations succeeded: not closed)", TaskReport.Create(database).Split("  ").Last().Trim());
+        }
+        finally
+        {
+            try
+            {
+                System.IO.Directory.Delete(directory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task The_report_lists_open_tasks_and_never_changes_anything()
+    {
+        var directory = System.IO.Directory.CreateTempSubdirectory("jarvis-report-").FullName;
+        try
+        {
+            var database = new SqliteDatabase(Path.Combine(directory, "jarvis.db"));
+            var store = new SqliteStateStore(database);
+            var running = new TaskSnapshot(TaskId.Create("legacy"), TaskState.Running, null, ExecutorReference.Create("h"), ExecutionAttemptId.Create("e"), null);
+            Assert.IsType<TaskSaved>(await store.CreateAsync(running));
+            var before = TaskReport.Create(database);
+            Assert.Contains("RUNNING: 1", before);
+            Assert.Contains("legacy", before);
+            Assert.Equal(before, TaskReport.Create(database));
+        }
+        finally
+        {
+            try
+            {
+                System.IO.Directory.Delete(directory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 }
 

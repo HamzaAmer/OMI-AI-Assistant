@@ -40,6 +40,15 @@ public static class Program
                 .GetResult();
         }
 
+        if (args is ["tasks"])
+        {
+            var database = new SqliteDatabase(Path.Combine(LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable), "jarvis.db"));
+            Console.WriteLine("JARVIS v0.1");
+            Console.WriteLine();
+            Console.WriteLine(TaskReport.Create(database));
+            return 0;
+        }
+
         return Run(args, clock, systemStatus, Console.Out, Console.Error);
     }
 
@@ -83,5 +92,6 @@ public static class Program
         writer.WriteLine("Commands:");
         writer.WriteLine("  status    Show this machine's real system status (read-only)");
         writer.WriteLine("  chat      Talk to JARVIS in natural language (needs OPENROUTER_API_KEY)");
+        writer.WriteLine("  tasks     Show stored Tasks and which ones are still open (read-only)");
     }
 }

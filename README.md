@@ -14,6 +14,10 @@ Working now (local): a natural-language assistant. `dotnet run --project src/Jar
 
 **Protected device actions (v0.1).** Reversible actions (`open_application`, `terminate_process`) no longer run from the Brain. After the owner approves the exact call, they follow the frozen Application path: Owner Approval → Application Policy (local-owner policy) → durable Audit Intent → Capability Runtime / PEP → Windows → Completion / Recovery. Approval is necessary but not sufficient: Policy and the Runtime check again. Read-only inspection tools stay lightweight direct tools. The Brain does not directly control Windows side effects, and it still references no Application, Core or Infrastructure code.
 
+One-action protected device Tasks now close after a known terminal execution outcome: a succeeded action ends its Task as SUCCEEDED and a permanent failure as FAILED, using only Core rules, with the attempt ended and the executor released. An Unknown Outcome keeps its Task WAITING for Outcome Reconciliation, and transient or policy failures leave the Task open for retry. `dotnet run --project src/Jarvis.Host -- tasks` is a read-only report of stored Tasks (older Tasks from before closure stay as they were, and are not guessed at).
+
+Remote approval durability and verification will be addressed with the Telegram transport; local approvals remain intentionally non-persistent and one-shot.
+
 Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\JARVIS` (override with `JARVIS_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
 
 Next milestone after this fix: Telegram as a transport for the SAME Brain and SAME protected execution path, including remote approval buttons. No separate Telegram brain.

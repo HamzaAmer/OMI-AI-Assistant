@@ -7,6 +7,22 @@ using Jarvis.Core.Lifecycle;
 
 namespace Jarvis.Application.TaskWorkflows;
 
+/// <summary>Why a Task is not closed from its Operation yet.</summary>
+public enum ClosureBlocker
+{
+    /// <summary>The Operation still has an active attempt.</summary>
+    AttemptStillActive,
+
+    /// <summary>The Operation has no completed attempt.</summary>
+    NoCompletedAttempt,
+
+    /// <summary>An Unknown Outcome is unresolved. The Task belongs in WAITING for Outcome Reconciliation, not in a terminal state.</summary>
+    UnresolvedUnknownOutcome,
+
+    /// <summary>A transient or policy failure may still be retried, so Core does not make the Task terminal.</summary>
+    RetryStillPossible,
+}
+
 /// <summary>The explicit outcome of a Task lifecycle workflow. Expected outcomes are results, never exceptions.</summary>
 public abstract record TaskLifecycleResult
 {
@@ -28,6 +44,23 @@ public abstract record TaskLifecycleResult
 
     /// <summary>The Task moved from READY to RUNNING with a new Execution Attempt.</summary>
     public sealed record Started(TaskSnapshot Task, StateRevisionToken Revision, ImmutableArray<CoreFact> Facts) : TaskLifecycleResult;
+
+    /// <summary>
+    /// The Task reached a terminal state (SUCCEEDED or FAILED) from its Operation's known outcome. Its attempt ended and the executor
+    /// was released by Core in the same decision.
+    /// </summary>
+    public sealed record Closed(TaskSnapshot Task, StateRevisionToken Revision, ImmutableArray<CoreFact> Facts) : TaskLifecycleResult;
+
+    public sealed record OperationNotFound(OperationId OperationId) : TaskLifecycleResult;
+
+    /// <summary>The Task and Operation do not belong together, so nothing was changed.</summary>
+    public sealed record InconsistentTaskOperation : TaskLifecycleResult;
+
+    /// <summary>The Operation's current state does not justify closing the Task (see the reason). The Task was left as it is.</summary>
+    public sealed record NotClosable(ClosureBlocker Reason) : TaskLifecycleResult;
+
+    /// <summary>The authoritative result of the Operation's attempt could not be confirmed, so the Task was not closed.</summary>
+    public sealed record ClosureEvidenceUnavailable : TaskLifecycleResult;
 
     public sealed record TaskNotFound(TaskId TaskId) : TaskLifecycleResult;
 

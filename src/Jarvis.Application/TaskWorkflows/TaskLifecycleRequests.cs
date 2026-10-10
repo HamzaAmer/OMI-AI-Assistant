@@ -23,6 +23,13 @@ public sealed record CreateTaskRequest(ActorIdentity Actor, PrincipalId Initiati
 public sealed record MarkTaskReadyRequest(TaskId TaskId, ActorIdentity Actor, PrincipalId InitiatingPrincipal)
     : TaskLifecycleRequest(Actor, InitiatingPrincipal);
 
+/// <summary>
+/// Close a RUNNING Task whose goal was exactly one Operation, after that Operation reached a known terminal outcome. The Task is
+/// derived from the Operation; the outcome and its evidence come from the stored Operation and the trusted result port, never from here.
+/// </summary>
+public sealed record CloseTaskForOperationRequest(OperationId OperationId, ActorIdentity Actor, PrincipalId InitiatingPrincipal)
+    : TaskLifecycleRequest(Actor, InitiatingPrincipal);
+
 /// <summary>Start execution of a READY Task. The executor and the attempt identity are obtained by the service.</summary>
 public sealed record StartTaskExecutionRequest(TaskId TaskId, ActorIdentity Actor, PrincipalId InitiatingPrincipal)
     : TaskLifecycleRequest(Actor, InitiatingPrincipal);

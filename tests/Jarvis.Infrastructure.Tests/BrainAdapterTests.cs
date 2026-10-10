@@ -186,6 +186,25 @@ public class OpenRouterClientTests
         Assert.Contains("Could not reach", failure.Message);
     }
 
+    private sealed class StallingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    [Fact]
+    public async Task A_stalled_request_times_out_instead_of_hanging_the_chat()
+    {
+        Assert.True(LlmSettings.TryLoad(n => n == "OPENROUTER_API_KEY" ? Key : null, out var settings, out _));
+        var client = new OpenRouterLlmClient(new HttpClient(new StallingHandler()), settings!, TimeSpan.FromMilliseconds(300));
+        var failure = await Assert.ThrowsAsync<LlmException>(() => client.CompleteAsync(Hello, OneTool));
+        Assert.Contains("too long", failure.Message);
+        Assert.DoesNotContain(Key, failure.Message);
+    }
+
     [Fact]
     public async Task A_caller_cancellation_is_not_turned_into_a_model_error()
     {
