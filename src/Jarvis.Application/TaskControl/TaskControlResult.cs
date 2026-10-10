@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Jarvis.Application.Events;
 using Jarvis.Application.Ports;
 using Jarvis.Core.Facts;
 using Jarvis.Core.Identity;
@@ -32,6 +33,12 @@ public abstract record TaskControlResult
     /// <see cref="AuditUnavailableBeforeMutation"/>, <see cref="TaskNotFound"/> and the unrecorded-intent cases, where no intent exists.
     /// </summary>
     public TaskControlAuditStatus Audit { get; init; } = TaskControlAuditStatus.Closed;
+
+    /// <summary>
+    /// The separate outcome of publishing the committed change's Core facts, or null when nothing was committed and so nothing was
+    /// published. A failure here never undoes the committed Task and is independent of <see cref="Audit"/>.
+    /// </summary>
+    public EventPublicationResult? Publication { get; init; }
 
     /// <summary>The change was committed and its completion evidence recorded.</summary>
     public sealed record Applied(TaskSnapshot Task, StateRevisionToken Revision, ImmutableArray<CoreFact> Facts) : TaskControlResult;

@@ -12,4 +12,11 @@ public sealed record TaskControlRequest(
     TaskId TaskId,
     ControlCommand Command,
     ActorIdentity Actor,
-    PrincipalId InitiatingPrincipal);
+    PrincipalId InitiatingPrincipal)
+{
+    /// <summary>The broader interaction this request belongs to. When absent, the service establishes a new one.</summary>
+    public CorrelationId? Correlation { get; init; }
+
+    /// <summary>The identity of the immediately triggering message or request, when one exists. Never a substitute for correlation.</summary>
+    public CausationId? Causation { get; init; }
+}

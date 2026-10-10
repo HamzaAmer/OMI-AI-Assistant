@@ -1,15 +1,17 @@
 using System.Collections.Immutable;
 using System.Reflection;
+using Jarvis.Application.Events;
 using Jarvis.Application.Ports;
 using Jarvis.Application.TaskControl;
 using Jarvis.Core;
 using Jarvis.Core.Contracts;
+using Jarvis.Core.Facts;
 using Jarvis.Core.Identity;
 using Jarvis.Core.Lifecycle;
 
 namespace Jarvis.Application.Tests;
 
-public class TaskControlServiceTests
+public partial class TaskControlServiceTests
 {
     private static readonly TaskId Id = TaskId.Create("task-1");
     private static readonly PrincipalId Principal = PrincipalId.Create("p1");
@@ -42,8 +44,67 @@ public class TaskControlServiceTests
         public SafePauseBoundaryResult BoundaryResult = new SafePauseBoundaryResult.Reached(Boundary);
         public int BoundaryCalls;
         public int Loads;
+        public readonly List<ContractEnvelope> Published = [];
+        public int PublishCalls;
+        public int? FailPublishAt;
+        public int IdCounter;
 
-        public TaskControlService Service() => new(new Repo(this), new Clock(this), new Policy(this), new Audit(this), new BoundaryPort(this));
+        public TaskControlService Service()
+        {
+            var ids = new Ids(this);
+            return new(new Repo(this), new Clock(this), new Policy(this), new Audit(this), new BoundaryPort(this), ids,
+                new EventPublicationCoordinator(ids, new Materializer(this), new Publisher(this)), EnvironmentReference.Create("env-1"));
+        }
+
+        public readonly List<(CoreFact Fact, EnvelopePayload Payload)> Materialized = [];
+        public int? FailMaterializeAt;
+
+        private sealed class Materializer(Rig r) : IEventPayloadMaterializer
+        {
+            public Task<EventPayloadResult> MaterializeAsync(CoreFact fact, CancellationToken cancellationToken = default)
+            {
+                r.Log.Add("materialize");
+                var call = r.Materialized.Count;
+                if (r.FailMaterializeAt == call)
+                {
+                    r.Materialized.Add((fact, null!));
+                    return Task.FromResult<EventPayloadResult>(new EventPayloadResult.Failed());
+                }
+
+                var payload = EnvelopePayload.ReferenceTo(PayloadReference.Create($"materialized-{call}"));
+                r.Materialized.Add((fact, payload));
+                return Task.FromResult<EventPayloadResult>(new EventPayloadResult.Materialized(payload));
+            }
+        }
+
+        private sealed class Publisher(Rig r) : IEventPublisher
+        {
+            public Task PublishAsync(ContractEnvelope envelope, CancellationToken cancellationToken = default)
+            {
+                r.Log.Add("publish");
+                var call = r.PublishCalls++;
+                if (r.FailPublishAt == call)
+                {
+                    throw new InvalidOperationException("transport down");
+                }
+
+                r.Published.Add(envelope);
+                return Task.CompletedTask;
+            }
+        }
+
+        private sealed class Ids(Rig r) : IIdentityGenerator
+        {
+            private string Next(string kind) => $"{kind}-{++r.IdCounter}";
+            public TaskId NewTaskId() => TaskId.Create(Next("task"));
+            public ExecutionAttemptId NewExecutionAttemptId() => ExecutionAttemptId.Create(Next("ea"));
+            public OperationId NewOperationId() => OperationId.Create(Next("op"));
+            public OperationAttemptId NewOperationAttemptId() => OperationAttemptId.Create(Next("oa"));
+            public MessageId NewMessageId() => MessageId.Create(Next("msg"));
+            public EventId NewEventId() => EventId.Create(Next("evt"));
+            public CorrelationId NewCorrelationId() => CorrelationId.Create(Next("corr"));
+            public CausationId NewCausationId() => CausationId.Create(Next("caus"));
+        }
         public Rig With(TaskSnapshot s) { LoadResult = new TaskLoaded(s, LoadedToken); return this; }
 
         private sealed class Repo(Rig r) : ITaskRepository
@@ -453,7 +514,7 @@ public class TaskControlServiceTests
     public void Callers_cannot_inject_authorization_or_timestamps_or_target_state()
     {
         Assert.Equal(
-            ["Actor", "Command", "InitiatingPrincipal", "TaskId"],
+            ["Actor", "Causation", "Command", "Correlation", "InitiatingPrincipal", "TaskId"],
             typeof(TaskControlRequest).GetProperties().Select(p => p.Name).Order().ToArray());
         var types = typeof(TaskControlRequest).GetProperties().Select(p => p.PropertyType);
         Assert.DoesNotContain(typeof(Timestamp), types);

@@ -1,3 +1,4 @@
+using Jarvis.Application.Events;
 using Jarvis.Application.Ports;
 using Jarvis.Core;
 using Jarvis.Core.Identity;
@@ -16,7 +17,10 @@ public sealed class TaskControlService(
     IClock clock,
     IPolicyDecisionPort policy,
     IAuditPort audit,
-    ITaskControlBoundaryPort boundary)
+    ITaskControlBoundaryPort boundary,
+    IIdentityGenerator identities,
+    EventPublicationCoordinator events,
+    EnvironmentReference environment)
 {
     public async Task<TaskControlResult> ExecuteAsync(TaskControlRequest request, CancellationToken cancellationToken = default)
     {
@@ -108,13 +112,21 @@ public sealed class TaskControlService(
             return await Close(intentRef, request, TaskControlAuditOutcome.RepositoryConflict, new TaskControlResult.RepositoryConflict(), cancellationToken);
         }
 
-        // 14. The change is committed and stays committed whatever happens to the audit trail.
-        var applied = new TaskControlResult.Applied(accepted.Result, ok.NewRevision, accepted.Facts);
-        return await RecordClosure(intentRef, request, TaskControlAuditOutcome.Applied, cancellationToken) switch
+        // 14. The change is committed and stays committed whatever happens to the audit trail or to publication.
+        var auditStatus = await RecordClosure(intentRef, request, TaskControlAuditOutcome.Applied, cancellationToken);
+
+        // 15. Only now, after the save and the audit handling, are the Core facts of the committed change published. Audit and
+        // publication outcomes are independent: either can fail without affecting the other or the Task.
+        var publishContext = new FactPublicationContext(
+            request.Actor, request.InitiatingPrincipal, request.Correlation ?? identities.NewCorrelationId(), request.Causation, environment);
+        var publication = await events.PublishFactsAsync(accepted.Facts, publishContext, cancellationToken);
+
+        var applied = new TaskControlResult.Applied(accepted.Result, ok.NewRevision, accepted.Facts) { Publication = publication };
+        return auditStatus switch
         {
             TaskControlAuditStatus.Closed => applied,
-            TaskControlAuditStatus.GapRecorded => new TaskControlResult.AppliedWithAuditGap(applied) { Audit = TaskControlAuditStatus.GapRecorded },
-            _ => new TaskControlResult.AppliedWithUnrecordedAuditGap(applied) { Audit = TaskControlAuditStatus.GapUnrecorded },
+            TaskControlAuditStatus.GapRecorded => new TaskControlResult.AppliedWithAuditGap(applied) { Audit = auditStatus, Publication = publication },
+            _ => new TaskControlResult.AppliedWithUnrecordedAuditGap(applied) { Audit = auditStatus, Publication = publication },
         };
     }
 
