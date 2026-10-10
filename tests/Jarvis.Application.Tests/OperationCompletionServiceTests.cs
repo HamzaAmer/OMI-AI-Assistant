@@ -497,7 +497,9 @@ public class OperationCompletionServiceTests
         Assert.DoesNotContain(typeof(ITaskExecutorAssignmentPort), ctor);
         Assert.Equal(["CompleteActiveAttemptAsync"],
             typeof(OperationCompletionService).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly).Select(m => m.Name).ToArray());
-        Assert.DoesNotContain(typeof(OperationCompletionService).Assembly.GetTypes(), t => t.Name.Contains("Retry") || (t.Name.Contains("Reconcil") && t.Name.Contains("Service")));
+        Assert.DoesNotContain(typeof(IOperationRetrySafetyPort), ctor);
+        Assert.DoesNotContain(typeof(IOperationRetryPolicyPort), ctor);
+        Assert.DoesNotContain(typeof(IOperationOutcomeReconciliationPort), ctor);
     }
 
     [Fact]

@@ -32,6 +32,8 @@ public class TaskLifecycleServiceTests
         public ExecutorAssignmentResult Assignment = new ExecutorAssignmentResult.Assigned(Executor);
         public ReadinessDecision Readiness = new ReadinessDecision.Ready(Cause);
         public int ReadinessCalls;
+        public OperationRequirementResult Requirement = new OperationRequirementResult.Clear();
+        public int RequirementCalls;
         public int ExecutorCalls;
         public readonly List<(TaskSnapshot Snapshot, StateRevisionToken? Expected)> Writes = [];
         public readonly List<ContractEnvelope> Published = [];
@@ -53,7 +55,7 @@ public class TaskLifecycleServiceTests
         public TaskLifecycleService Service()
         {
             var ids = new Ids(this);
-            return new(new Repo(this), new Clock(this), ids, new ReadinessPort(this), new Executors(this),
+            return new(new Repo(this), new Clock(this), ids, new ReadinessPort(this), new RequirementPort(this), new Executors(this),
                 new EventPublicationCoordinator(ids, new Materializer(this), new Publisher(this)), EnvironmentReference.Create("env-1"));
         }
 
@@ -92,6 +94,16 @@ public class TaskLifecycleServiceTests
                 r.Log.Add("readiness");
                 r.ReadinessCalls++;
                 return Task.FromResult(r.Readiness);
+            }
+        }
+
+        private sealed class RequirementPort(Rig r) : IOperationRequirementQueryPort
+        {
+            public Task<OperationRequirementResult> QueryAsync(TaskId taskId, CancellationToken cancellationToken = default)
+            {
+                r.Log.Add("requirement");
+                r.RequirementCalls++;
+                return Task.FromResult(r.Requirement);
             }
         }
 
@@ -347,6 +359,46 @@ public class TaskLifecycleServiceTests
         Assert.Same(TaskState.Created, Assert.IsType<TaskLifecycleResult.NotApplicable>(r).State);
         Assert.Equal(0, rig.ExecutorCalls);
         Assert.Empty(rig.Writes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Start_is_blocked_by_an_unresolved_unknown_outcome_before_executor_and_attempt_id(bool queryUnavailable)
+    {
+        var rig = new Rig
+        {
+            Requirement = queryUnavailable ? new OperationRequirementResult.Unavailable() : new OperationRequirementResult.OutcomeReconciliationPending(),
+        }.With(TaskState.Ready);
+        var r = await rig.Service().StartExecutionAsync(StartReq());
+        if (queryUnavailable) Assert.IsType<TaskLifecycleResult.ConsistencyQueryUnavailable>(r); else Assert.IsType<TaskLifecycleResult.OutcomeReconciliationPending>(r);
+        Assert.Equal(1, rig.RequirementCalls);
+        Assert.Equal(0, rig.ExecutorCalls);
+        Assert.DoesNotContain("newAttempt", rig.Log);
+        Assert.DoesNotContain("clock", rig.Log);
+        Assert.Empty(rig.Writes);
+        Assert.Equal(0, rig.PublishCalls);
+        Assert.Equal(0, rig.Materializations);
+        Assert.Null(r.Publication);
+    }
+
+    [Fact]
+    public async Task Clear_requirement_allows_start_and_the_query_precedes_the_executor()
+    {
+        var rig = new Rig().With(TaskState.Ready);
+        Assert.IsType<TaskLifecycleResult.Started>(await rig.Service().StartExecutionAsync(StartReq()));
+        Assert.True(rig.Log.IndexOf("requirement") < rig.Log.IndexOf("executor"));
+        Assert.True(rig.Log.IndexOf("requirement") < rig.Log.IndexOf("newAttempt"));
+    }
+
+    [Fact]
+    public async Task Requirement_query_is_not_used_when_the_task_is_not_ready_nor_by_other_workflows()
+    {
+        var created = new Rig().With(TaskState.Created);
+        await created.Service().StartExecutionAsync(StartReq());
+        await created.Service().MarkReadyAsync(ReadyReq());
+        await created.Service().CreateAsync(new CreateTaskRequest(Actor, Principal));
+        Assert.Equal(0, created.RequirementCalls);
     }
 
     [Fact]

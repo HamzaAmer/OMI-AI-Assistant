@@ -45,6 +45,12 @@ public abstract record TaskLifecycleResult
     /// <summary>Readiness could not be determined; nothing was changed.</summary>
     public sealed record ReadinessUnavailable : TaskLifecycleResult;
 
+    /// <summary>An Operation of the Task has an unresolved Unknown Outcome, so the Task may not enter RUNNING; nothing was changed.</summary>
+    public sealed record OutcomeReconciliationPending : TaskLifecycleResult;
+
+    /// <summary>It could not be determined whether the Task may enter RUNNING; nothing was changed.</summary>
+    public sealed record ConsistencyQueryUnavailable : TaskLifecycleResult;
+
     /// <summary>No executor assignment could be obtained; nothing was changed.</summary>
     public sealed record ExecutorUnavailable : TaskLifecycleResult;
 

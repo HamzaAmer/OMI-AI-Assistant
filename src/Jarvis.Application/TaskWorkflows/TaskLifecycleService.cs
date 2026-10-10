@@ -19,6 +19,7 @@ public sealed class TaskLifecycleService(
     IClock clock,
     IIdentityGenerator identities,
     ITaskReadinessDecisionPort readiness,
+    IOperationRequirementQueryPort requirements,
     ITaskExecutorAssignmentPort executors,
     EventPublicationCoordinator events,
     EnvironmentReference environment)
@@ -75,6 +76,15 @@ public sealed class TaskLifecycleService(
         if (!ReferenceEquals(loaded.Snapshot.State, TaskState.Ready))
         {
             return new TaskLifecycleResult.NotApplicable(loaded.Snapshot.State);
+        }
+
+        // A Task with an unresolved Unknown Outcome must not re-enter RUNNING. Blocked before any executor or attempt identity.
+        var requirement = await requirements.QueryAsync(request.TaskId, cancellationToken);
+        if (requirement is not OperationRequirementResult.Clear)
+        {
+            return requirement is OperationRequirementResult.OutcomeReconciliationPending
+                ? new TaskLifecycleResult.OutcomeReconciliationPending()
+                : new TaskLifecycleResult.ConsistencyQueryUnavailable();
         }
 
         var assignment = await executors.AssignPrimaryExecutorAsync(request.TaskId, cancellationToken);
