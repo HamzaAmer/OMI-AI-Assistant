@@ -6,7 +6,15 @@ Architecture-first phase: **COMPLETE**. Current product-development mode: **VERT
 
 First real capability: **`GetSystemStatus`** (read-only, Windows). Current path: `Local Host → GetSystemStatus → Windows → Local Response`. Try it: `dotnet run --project src/Jarvis.Host -- status`.
 
-Next target: `Telegram → LLM → GetSystemStatus → Windows → Telegram Reply`.
+Working now (local): a natural-language assistant. `dotnet run --project src/Jarvis.Host -- chat` talks to an LLM through OpenRouter (key only from `OPENROUTER_API_KEY`; model from `JARVIS_LLM_MODEL`, default `openrouter/free`) and lets it use an explicit Windows tool registry.
+
+- Runnable Host, natural-language local chat (Arabic and English), session memory only.
+- Tools: `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives` (read-only, run automatically); `open_application` (allowlist: Notepad, Calculator, File Explorer) and `terminate_process` (by name only) are reversible and need the owner approval `[y/N]` for each call.
+- Safety: the LLM never executes anything itself; the registry owns each tool safety class; the application, not the model, decides approval, and an approval is bound to the exact call and arguments. Destructive or high-risk capabilities are not implemented: no shell, PowerShell, arbitrary paths or PIDs, file writes, shutdown or registry access. System and critical processes, JARVIS itself and ambiguous targets are refused.
+
+Next target after this slice: Telegram as a transport for the SAME Brain and SAME tools, including remote approval buttons. No separate Telegram brain.
+
+Longer-term target: `Telegram → LLM → GetSystemStatus → Windows → Telegram Reply`.
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 
@@ -85,6 +93,7 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 | `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md), [ADR-0003 Core implementation design freeze](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md), [Core implementation design v1.0 manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md), [ADR-0004 Core technology selection](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md); future recorded decisions |
 | `Jarvis.sln`, `src/Jarvis.Application/`, `tests/Jarvis.Application.Tests/` | Application layer (references Core): ports and orchestration workflows; no infrastructure implementations |
 | `src/Jarvis.Core/`, `tests/Jarvis.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, operations and operation attempts, domain facts, and their tests |
+| `src/Jarvis.Brain/`, `tests/Jarvis.Brain.Tests/` | The transport-independent Brain: LLM boundary, tool registry, approval gate and the conversation loop (depends on nothing but the base library) |
 | `src/Jarvis.Infrastructure/`, `src/Jarvis.Host/`, `tests/Jarvis.Infrastructure.Tests/` | Real adapters (UTC clock, GUID identities, Windows system status) and the runnable host; dependency direction is Host → Infrastructure → Application → Core |
 | `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` | Reserved placeholders, not yet used |
 

@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Jarvis.Application\Jarvis.Application.csproj" />
     <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
+    <ProjectReference Include="..\Jarvis.Brain\Jarvis.Brain.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,220 @@
+using System.Text;
+using System.Text.Json;
+
+namespace Jarvis.Brain;
+
+/// <summary>
+/// How dangerous a tool is. The registry fixes it; the model never sees or chooses it. Destructive or high-risk tools are
+/// deliberately not representable in this slice. Anything that is not <see cref="ReadOnlySafe"/> needs the owner's approval.
+/// </summary>
+public enum ToolSafety
+{
+    /// <summary>Inspects only. Runs automatically.</summary>
+    ReadOnlySafe,
+
+    /// <summary>Changes the machine in a reversible way. Needs explicit owner approval for each call.</summary>
+    ReversibleAction,
+}
+
+public enum ToolParameterKind
+{
+    String,
+    Integer,
+}
+
+/// <summary>One declared argument. Everything else the model sends is rejected.</summary>
+public sealed record ToolParameter(string Name, string Description, ToolParameterKind Kind, bool Required, int MaxLength = 64, int Min = 0, int Max = int.MaxValue);
+
+public sealed record ToolResult(bool Success, string Content)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static ToolResult Ok(object value) => new(true, JsonSerializer.Serialize(value, Json));
+
+    public static ToolResult Error(string message) => new(false, JsonSerializer.Serialize(new { error = message }, Json));
+}
+
+/// <summary>Arguments that passed validation: only declared names, correct types and bounded sizes.</summary>
+public sealed class ToolArguments
+{
+    private readonly SortedDictionary<string, object> _values;
+
+    internal ToolArguments(SortedDictionary<string, object> values) => _values = values;
+
+    public string? GetString(string name) => _values.TryGetValue(name, out var v) ? (string)v : null;
+
+    public int? GetInt(string name) => _values.TryGetValue(name, out var v) ? (int)v : null;
+
+    /// <summary>A stable text form, identical for identical arguments. Used to bind an approval to exactly one call.</summary>
+    public string Canonical => JsonSerializer.Serialize(_values);
+
+    /// <summary>A human-readable list for the approval prompt.</summary>
+    public string Display => _values.Count == 0 ? "(none)" : string.Join(Environment.NewLine, _values.Select(p => $"{p.Key} = {p.Value}"));
+}
+
+/// <summary>
+/// A registered tool. <see cref="Precheck"/> may refuse a call before anyone is asked to approve it (unsupported application,
+/// protected or ambiguous process): it must change nothing. <see cref="Execute"/> runs only for a validated, and where required
+/// approved, call.
+/// </summary>
+public sealed record ToolDefinition(
+    string Name,
+    string Description,
+    IReadOnlyList<ToolParameter> Parameters,
+    ToolSafety Safety,
+    Func<ToolArguments, CancellationToken, Task<ToolResult>> Execute,
+    Func<ToolArguments, string> Describe,
+    Func<ToolArguments, CancellationToken, Task<ToolResult?>>? Precheck = null)
+{
+    public string SchemaJson
+    {
+        get
+        {
+            var properties = Parameters.ToDictionary(
+                p => p.Name,
+                p => p.Kind == ToolParameterKind.String
+                    ? (object)new Dictionary<string, object> { ["type"] = "string", ["description"] = p.Description, ["maxLength"] = p.MaxLength }
+                    : new Dictionary<string, object> { ["type"] = "integer", ["description"] = p.Description, ["minimum"] = p.Min, ["maximum"] = p.Max });
+            return JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "object",
+                ["properties"] = properties,
+                ["required"] = Parameters.Where(p => p.Required).Select(p => p.Name).ToArray(),
+                ["additionalProperties"] = false,
+            });
+        }
+    }
+}
+
+public abstract record ToolValidation
+{
+    private protected ToolValidation()
+    {
+    }
+
+    public sealed record Valid(ToolDefinition Tool, ToolArguments Arguments) : ToolValidation;
+
+    public sealed record Invalid(string Reason) : ToolValidation;
+}
+
+/// <summary>
+/// The explicit list of tools. It owns each tool's safety class and validates every model-supplied call: the tool must exist, the
+/// arguments must parse, only declared arguments are accepted, required ones must be present, and sizes are bounded. Tools are
+/// found by exact name in a dictionary; nothing is resolved by reflection or by executing model text.
+/// </summary>
+public sealed class ToolRegistry
+{
+    public const int MaxResultCharacters = 6000;
+
+    private readonly Dictionary<string, ToolDefinition> _tools = new(StringComparer.Ordinal);
+
+    public ToolRegistry(IEnumerable<ToolDefinition> tools)
+    {
+        foreach (var tool in tools)
+        {
+            if (!_tools.TryAdd(tool.Name, tool))
+            {
+                throw new ArgumentException($"Duplicate tool name '{tool.Name}'.", nameof(tools));
+            }
+        }
+    }
+
+    public IReadOnlyCollection<ToolDefinition> Tools => _tools.Values;
+
+    public IReadOnlyList<LlmToolDefinition> LlmDefinitions =>
+        [.. _tools.Values.Select(t => new LlmToolDefinition(t.Name, t.Description, t.SchemaJson))];
+
+    public ToolValidation Validate(ToolCall call)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        if (!_tools.TryGetValue(call.Name ?? string.Empty, out var tool))
+        {
+            return new ToolValidation.Invalid($"Unknown tool '{Clip(call.Name)}'. Use only the tools you were given.");
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(string.IsNullOrWhiteSpace(call.ArgumentsJson) ? "{}" : call.ArgumentsJson);
+        }
+        catch (JsonException)
+        {
+            return new ToolValidation.Invalid("The arguments are not valid JSON.");
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return new ToolValidation.Invalid("The arguments must be a JSON object.");
+            }
+
+            var known = tool.Parameters.ToDictionary(p => p.Name, StringComparer.Ordinal);
+            var values = new SortedDictionary<string, object>(StringComparer.Ordinal);
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!known.TryGetValue(property.Name, out var parameter))
+                {
+                    return new ToolValidation.Invalid($"Unexpected argument '{Clip(property.Name)}'.");
+                }
+
+                switch (parameter.Kind)
+                {
+                    case ToolParameterKind.String when property.Value.ValueKind == JsonValueKind.String:
+                        var text = property.Value.GetString()!;
+                        if (text.Length > parameter.MaxLength)
+                        {
+                            return new ToolValidation.Invalid($"Argument '{parameter.Name}' is longer than {parameter.MaxLength} characters.");
+                        }
+
+                        if (text.Any(char.IsControl))
+                        {
+                            return new ToolValidation.Invalid($"Argument '{parameter.Name}' contains control characters.");
+                        }
+
+                        values[parameter.Name] = text;
+                        break;
+                    case ToolParameterKind.Integer when property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out var number):
+                        if (number < parameter.Min || number > parameter.Max)
+                        {
+                            return new ToolValidation.Invalid($"Argument '{parameter.Name}' must be between {parameter.Min} and {parameter.Max}.");
+                        }
+
+                        values[parameter.Name] = number;
+                        break;
+                    default:
+                        return new ToolValidation.Invalid($"Argument '{parameter.Name}' has the wrong type.");
+                }
+            }
+
+            var missing = tool.Parameters.FirstOrDefault(p => p.Required && !values.ContainsKey(p.Name));
+            return missing is not null
+                ? new ToolValidation.Invalid($"Missing required argument '{missing.Name}'.")
+                : new ToolValidation.Valid(tool, new ToolArguments(values));
+        }
+    }
+
+    /// <summary>Bounds a tool result so no tool can flood the model or the log.</summary>
+    public static ToolResult Bound(ToolResult result) =>
+        result.Content.Length <= MaxResultCharacters
+            ? result
+            : result with { Content = result.Content[..MaxResultCharacters] + "...[truncated]" };
+
+    private static string Clip(string? text)
+    {
+        var value = text ?? string.Empty;
+        var builder = new StringBuilder(value.Length > 40 ? value[..40] : value);
+        for (var i = 0; i < builder.Length; i++)
+        {
+            if (char.IsControl(builder[i]))
+            {
+                builder[i] = '?';
+            }
+        }
+
+        return builder.ToString();
+    }
+}

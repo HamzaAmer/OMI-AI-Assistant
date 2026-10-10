@@ -1,5 +1,6 @@
 using Jarvis.Application.Ports;
 using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Llm;
 using Jarvis.Infrastructure.Platform;
 
 namespace Jarvis.Host;
@@ -12,6 +13,30 @@ public static class Program
         // Composition: the only place that knows which concrete adapters are used.
         IClock clock = new SystemClock();
         ISystemStatusProvider systemStatus = new WindowsSystemStatusProvider();
+
+        if (args is ["chat"])
+        {
+            Console.InputEncoding = System.Text.Encoding.UTF8;
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            using var cancel = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true;
+                cancel.Cancel();
+            };
+            return ChatCommand
+                .RunAsync(
+                    Environment.GetEnvironmentVariable,
+                    settings => new OpenRouterLlmClient(http, settings),
+                    systemStatus,
+                    Console.In,
+                    Console.Out,
+                    Console.Error,
+                    cancel.Token)
+                .GetAwaiter()
+                .GetResult();
+        }
 
         return Run(args, clock, systemStatus, Console.Out, Console.Error);
     }
@@ -55,5 +80,6 @@ public static class Program
         writer.WriteLine();
         writer.WriteLine("Commands:");
         writer.WriteLine("  status    Show this machine's real system status (read-only)");
+        writer.WriteLine("  chat      Talk to JARVIS in natural language (needs OPENROUTER_API_KEY)");
     }
 }
