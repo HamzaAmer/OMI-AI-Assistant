@@ -35,9 +35,11 @@ public static class TelegramCommand
         var api = createApi(telegram);
         var store = new PendingApprovalStore(new SqliteDatabase(runtime.DatabasePath));
         var gate = new TelegramApprovalGate(api, store, telegram.OwnerUserId, time);
-        var registry = WindowsTools.CreateRegistry(systemStatus, runtime.Executor);
+        var observed = new ObservedExecutor(runtime.Executor);
+        var registry = WindowsTools.CreateRegistry(systemStatus, observed);
         var brain = new BrainService(createLlm(llm), registry, gate);
         var transport = new TelegramTransport(api, telegram.OwnerUserId, brain, gate, store, registry, time, output);
+        observed.Executed += transport.OnExecutedAsync;
 
         output.WriteLine("JARVIS v0.1 — Telegram");
         output.WriteLine($"Model: {llm.Model}");

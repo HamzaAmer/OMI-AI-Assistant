@@ -268,12 +268,12 @@ public class TelegramTransportTests
         var turn = rig.Transport.HandleAsync(TelegramRig.Text("open notepad"), cancel.Token);
         var request = await rig.Api.WaitForButtonsAsync();
 
-        rig.Time.Advance(TimeSpan.FromMinutes(6));
+        rig.Time.Advance(TimeSpan.FromMinutes(11));
         await rig.Transport.HandleAsync(TelegramRig.Press(request.Buttons![0].Data), default);
 
         Assert.Empty(rig.Harness.Processes.Started);
         Assert.Equal(["Expired"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
-        Assert.Contains("Expired", rig.Api.Edits.Last());
+        Assert.Equal("⌛ Request expired.", rig.Api.Edits.Last());
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn);
     }
@@ -297,7 +297,7 @@ public class TelegramTransportTests
 
         Assert.Empty(rig.Harness.Processes.Started);
         Assert.Equal(["Denied"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
-        Assert.Contains("integrity", rig.Api.Edits.Last());
+        Assert.Contains("could not be verified", rig.Api.Edits.Last());
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn);
     }
@@ -354,7 +354,8 @@ public class TelegramTransportTests
         Assert.Equal(0, after.Llm.Calls);
         Assert.Single(before.Harness.Processes.Started);
         Assert.Equal(["Approved"], restarted.Scalars("SELECT state FROM pending_approvals"));
-        Assert.Contains(after.Api.Messages, m => m.Text.StartsWith("Done.", StringComparison.Ordinal) && m.Text.Contains("success", StringComparison.Ordinal));
+        Assert.Equal("✅ Approved — Notepad opened.", after.Api.Edits.Last());
+        Assert.Empty(after.Api.Messages);
         Assert.Equal(["SUCCEEDED"], restarted.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
         Assert.NotEmpty(restarted.AuditLines);
     }

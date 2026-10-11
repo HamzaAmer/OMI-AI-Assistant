@@ -201,12 +201,12 @@ public sealed class TelegramTransport(
         switch (outcome)
         {
             case DecisionOutcome.Applied when !intact:
-                await Finish(callback, row, "⚠️ Refused: the stored request failed its integrity check. Nothing was done.", "Refused.", cancellationToken);
+                await Finish(callback, "⚠️ This request could not be verified. Nothing was done.", "Refused.", cancellationToken);
                 return;
             case DecisionOutcome.Applied:
                 break;
             case DecisionOutcome.Expired:
-                await Finish(callback, row, "⌛ Expired. Nothing was done.", "Expired.", cancellationToken);
+                await Finish(callback, TelegramApprovalGate.ExpiredText, "Expired.", cancellationToken);
                 return;
             default:
                 await AnswerAsync(callback, "Already handled.", cancellationToken);
@@ -214,22 +214,19 @@ public sealed class TelegramTransport(
         }
 
         await AnswerAsync(callback, approve ? "Approved." : "Denied.", cancellationToken);
-        if (gate.TryResolve(id, approve))
-        {
-            // The Brain turn that asked is still alive: it continues, runs the call through the protected path and replies itself.
-            await EditAsync(callback, row.Summary + (approve ? "\n\n✅ Approved." : "\n\n❌ Denied."), cancellationToken);
-            return;
-        }
 
-        if (!approve)
+        // The same message always carries the outcome, so the buttons disappear and no technical text is sent. This edit comes first
+        // so a later result edit can never be overwritten by it.
+        await EditAsync(callback, approve ? "✅ Approved." : TelegramApprovalGate.DeniedText, cancellationToken);
+        if (gate.TryResolve(id, approve) || !approve)
         {
-            await EditAsync(callback, row.Summary + "\n\n❌ Denied. Nothing was done.", cancellationToken);
+            // For a live Brain turn the Brain continues and runs the call through the protected path. The result reaches this
+            // message through OnExecutedAsync, and the Brain adds its own natural reply.
             return;
         }
 
         // The process restarted since the request was made: no Brain turn is waiting. The stored call, already verified above, runs
-        // through the same registry tool and protected path, and the result is reported directly.
-        await EditAsync(callback, row.Summary + "\n\n✅ Approved.", cancellationToken);
+        // through the same registry tool and protected path, and the outcome replaces the text of this same message.
         var tool = restored!.Tool;
         ToolResult result;
         try
@@ -247,13 +244,66 @@ public sealed class TelegramTransport(
             result = ToolResult.Error("The tool failed.");
         }
 
-        await SendAsync((result.Success ? "Done. " : "Not done. ") + ToolRegistry.Bound(result).Content, cancellationToken);
+        await EditAsync(callback, OutcomeText(row.Tool, row.Arguments, result), cancellationToken);
     }
 
-    private async Task Finish(TelegramCallback callback, PendingApproval row, string note, string toast, CancellationToken cancellationToken)
+    /// <summary>Called after the protected executor finished an approved call from a live Brain turn: the approval message shows the outcome.</summary>
+    public async Task OnExecutedAsync(string toolName, ToolArguments arguments, ToolResult result)
+    {
+        if (arguments.ApprovalFingerprint is { } fingerprint && gate.TryTakeMessage(fingerprint, out var messageId))
+        {
+            try
+            {
+                await api.EditTextAsync(ownerUserId, messageId, OutcomeText(toolName, arguments.Canonical, result), CancellationToken.None);
+            }
+            catch (Exception)
+            {
+                // Cosmetic only; the Brain still reports the result.
+            }
+        }
+    }
+
+    /// <summary>Plain-language outcome for the owner. Raw tool output, ids and internal statuses never reach Telegram.</summary>
+    public static string OutcomeText(string toolName, string canonicalArguments, ToolResult result)
+    {
+        if (result.Success)
+        {
+            var name = NameOf(canonicalArguments);
+            return toolName switch
+            {
+                Windows.WindowsTools.OpenApplication => $"✅ Approved — {name} opened.",
+                Windows.WindowsTools.TerminateProcess => $"✅ Approved — {name} closed.",
+                _ => "✅ Approved — done.",
+            };
+        }
+
+        return result.Content.Contains("UNKNOWN", StringComparison.Ordinal)
+            ? "⚠️ The result is uncertain. JARVIS will not repeat the action automatically."
+            : "⚠️ Approved, but the action could not be completed.";
+    }
+
+    private static string NameOf(string canonicalArguments)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(canonicalArguments);
+            if (document.RootElement.TryGetProperty("name", out var name) && name.ValueKind == System.Text.Json.JsonValueKind.String
+                && name.GetString() is { Length: > 0 } text)
+            {
+                return char.ToUpperInvariant(text[0]) + text[1..];
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+
+        return "The action";
+    }
+
+    private async Task Finish(TelegramCallback callback, string text, string toast, CancellationToken cancellationToken)
     {
         await AnswerAsync(callback, toast, cancellationToken);
-        await EditAsync(callback, row.Summary + "\n\n" + note, cancellationToken);
+        await EditAsync(callback, text, cancellationToken);
     }
 
     private async Task AnswerAsync(TelegramCallback callback, string text, CancellationToken cancellationToken)
