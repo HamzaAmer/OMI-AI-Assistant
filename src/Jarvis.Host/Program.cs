@@ -1,4 +1,5 @@
 using Jarvis.Application.Ports;
+using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Llm;
 using Jarvis.Infrastructure.Platform;
@@ -18,6 +19,7 @@ public static class Program
 
         if (args is ["chat"])
         {
+            WarmUpApplicationCatalog();
             Console.InputEncoding = System.Text.Encoding.UTF8;
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
@@ -43,6 +45,7 @@ public static class Program
 
         if (args is ["telegram"])
         {
+            WarmUpApplicationCatalog();
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             using var cancel = new CancellationTokenSource();
@@ -77,6 +80,9 @@ public static class Program
 
         return Run(args, clock, systemStatus, Console.Out, Console.Error);
     }
+
+    /// <summary>Discovers the installed applications in the background at startup, so the first "open Spotify" does not wait for it.</summary>
+    private static void WarmUpApplicationCatalog() => _ = Task.Run(ApplicationCatalog.Default.Refresh);
 
     public static int Run(string[] args, IClock clock, ISystemStatusProvider systemStatus, TextWriter output, TextWriter error)
     {

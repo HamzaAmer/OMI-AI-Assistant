@@ -1,15 +1,17 @@
 using System.Diagnostics;
 using Jarvis.Brain;
+using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
 
 namespace Jarvis.Infrastructure.Windows;
 
 /// <summary>
-/// The explicit Windows tool set. Read-only tools run automatically; the two reversible tools always need the owner's approval
-/// (enforced by the Brain from the classification declared here, not by the model). There is no shell, PowerShell, command prompt,
-/// arbitrary path, arbitrary PID, file write, shutdown or other destructive tool. Process command lines are never read.
-/// The reversible tools never touch Windows here: after the owner approves, their executor hands the exact approved call to the
-/// protected Application path (policy, audit, capability runtime). Only these registry-side checks, which change nothing, run first.
+/// The explicit Windows tool set. Read-only tools run automatically. Opening an installed application is a low-risk device action: it
+/// needs no tap, but it is resolved through the trusted application catalog and still goes through the protected Application path
+/// (policy, audit, capability runtime). Closing an application always needs the owner's approval. Both classifications are declared
+/// here and enforced by the Brain, not by the model. There is no shell, PowerShell, command prompt, arbitrary path or command line,
+/// arbitrary PID, file write, shutdown or other destructive tool. Process command lines are never read. The action tools never touch
+/// Windows here: their executor hands the call to the protected path. Only registry-side checks, which change nothing, run first.
 /// </summary>
 public static class WindowsTools
 {
@@ -19,6 +21,12 @@ public static class WindowsTools
     public const string ListFixedDrives = "list_fixed_drives";
     public const string OpenApplication = "open_application";
     public const string TerminateProcess = "terminate_process";
+    public const string FindApplications = "find_applications";
+    public const string ListInstalledApplications = "list_installed_applications";
+    public const string IsApplicationRunning = "is_application_running";
+
+    public const int MaxApplicationResults = 10;
+    public const int MaxListedApplications = 25;
 
     public const int DefaultProcessLimit = 15;
     public const int MaxProcessLimit = 30;
@@ -28,12 +36,14 @@ public static class WindowsTools
         ISystemStatusProvider systemStatus,
         IReversibleActionExecutor reversibleActions,
         IProcessOperations? processes = null,
-        int? ownProcessId = null)
+        int? ownProcessId = null,
+        IApplicationCatalog? applications = null)
     {
         ArgumentNullException.ThrowIfNull(systemStatus);
         ArgumentNullException.ThrowIfNull(reversibleActions);
         var ops = processes ?? new SystemProcessOperations();
         var ownPid = ownProcessId ?? Environment.ProcessId;
+        var catalog = applications ?? ApplicationCatalog.Default;
         var nameParameter = new ToolParameter("name", "Process name such as notepad or discord (no path, no extension needed).", ToolParameterKind.String, true, 64);
 
         return new ToolRegistry(
@@ -97,26 +107,102 @@ public static class WindowsTools
                 _ => "List fixed drives"),
 
             new ToolDefinition(
+                FindApplications,
+                "Search the installed desktop applications by name. Returns up to 10 matches with their name, an opaque id and whether each is running. Use it when the owner asks what is installed or the name is unclear.",
+                [new ToolParameter("query", "Part of the application name, for example spotify or code.", ToolParameterKind.String, true, 64)],
+                ToolSafety.ReadOnlySafe,
+                (args, _) =>
+                {
+                    var running = ops.Snapshot();
+                    var found = catalog.Search(args.GetString("query"), MaxApplicationResults);
+                    return Task.FromResult(ToolResult.Ok(new
+                    {
+                        count = found.Count,
+                        applications = found.Select(a => new { name = a.DisplayName, id = a.Id, running = IsRunning(a, running) }).ToArray(),
+                    }));
+                },
+                args => $"Search installed applications for '{args.GetString("query")}'"),
+
+            new ToolDefinition(
+                ListInstalledApplications,
+                $"List installed desktop applications (names only, at most {MaxListedApplications}). With an optional filter it lists only matching ones. With many applications it returns a count and a sample: then use find_applications.",
+                [new ToolParameter("filter", "Optional text the application name must match.", ToolParameterKind.String, false, 64)],
+                ToolSafety.ReadOnlySafe,
+                (args, _) =>
+                {
+                    var filter = args.GetString("filter");
+                    var all = catalog.Search(filter, int.MaxValue);
+                    var shown = all.Take(MaxListedApplications).Select(a => a.DisplayName).ToArray();
+                    return Task.FromResult(ToolResult.Ok(new
+                    {
+                        total = all.Count,
+                        shown = shown.Length,
+                        applications = shown,
+                        note = all.Count > shown.Length ? "More applications exist. Use find_applications with a name to look for a specific one." : null,
+                    }));
+                },
+                _ => "List installed applications"),
+
+            new ToolDefinition(
+                IsApplicationRunning,
+                "Check whether an installed application (by its name, for example Spotify or Visual Studio Code) is running. Use this instead of is_process_running when the owner names an application.",
+                [new ToolParameter("name", "Application name as the owner said it.", ToolParameterKind.String, true, 64)],
+                ToolSafety.ReadOnlySafe,
+                (args, _) =>
+                {
+                    switch (catalog.Resolve(args.GetString("name")))
+                    {
+                        case AppResolution.Unique unique:
+                            var instances = ops.Snapshot().Count(p => MatchesHint(unique.App, p));
+                            return Task.FromResult(ToolResult.Ok(new { application = unique.App.DisplayName, running = instances > 0, processes = instances }));
+                        case AppResolution.Ambiguous ambiguous:
+                            return Task.FromResult(ToolResult.Error(AmbiguityMessage(args.GetString("name"), ambiguous.Candidates, "Nothing was checked")));
+                        case AppResolution.Restricted:
+                            return Task.FromResult(ToolResult.Error("That is a system-management or shell tool; JARVIS does not manage it."));
+                        default:
+                            return Task.FromResult(ToolResult.Error($"No installed application matches '{args.GetString("name")}'. Try find_applications."));
+                    }
+                },
+                args => $"Check whether the application '{args.GetString("name")}' is running"),
+
+            new ToolDefinition(
                 OpenApplication,
-                $"Open an application. Only these are supported: {string.Join(", ", ApplicationAllowlist.DisplayNames)}. Requires the owner's approval.",
-                [new ToolParameter("name", "Application name, for example Notepad, Calculator or File Explorer.", ToolParameterKind.String, true, 64)],
-                ToolSafety.ReversibleAction,
+                "Open an installed desktop application by its name, for example Spotify, Discord, Chrome or Visual Studio Code. It is looked up in the installed-application catalog: never pass a path, a command or arguments. Opening an ordinary application needs no approval. If several applications match, nothing is opened and the matches are returned: ask the owner which one. Shells, terminals and system-management tools are refused.",
+                [new ToolParameter("name", "Application name as the owner said it.", ToolParameterKind.String, true, 64)],
+                ToolSafety.LowRiskAction,
                 (args, ct) => reversibleActions.ExecuteAsync(OpenApplication, args, ct),
-                args => $"Open the application '{ApplicationAllowlist.Resolve(args.GetString("name"))?.DisplayName ?? args.GetString("name")}'",
-                (args, _) => Task.FromResult<ToolResult?>(ApplicationAllowlist.Resolve(args.GetString("name")) is null
-                    ? ToolResult.Error($"Unsupported application. Supported: {string.Join(", ", ApplicationAllowlist.DisplayNames)}.")
-                    : null)),
+                args => $"Open the application '{(catalog.Resolve(args.GetString("name")) is AppResolution.Unique u ? u.App.DisplayName : args.GetString("name"))}'",
+                (args, _) => Task.FromResult(OpenRefusal(catalog.Resolve(args.GetString("name")), args.GetString("name")))),
 
             new ToolDefinition(
                 TerminateProcess,
-                "Close (terminate) a running process by name. Requires the owner's approval. Refuses system, critical or ambiguous targets; never takes a PID.",
+                "Close a running application (or process) by name, for example Spotify. Requires the owner's approval. It finds the application's main process; it refuses system, critical, shell or ambiguous targets and never takes a PID or a path.",
                 [nameParameter],
                 ToolSafety.ReversibleAction,
                 (args, ct) => reversibleActions.ExecuteAsync(TerminateProcess, args, ct),
-                args => $"Terminate the process '{args.GetString("name")}'",
-                (args, _) => Task.FromResult(TerminationGuard.Check(args.GetString("name"), ops.Snapshot(), ownPid).Refusal)),
+                args => catalog.Resolve(args.GetString("name")) is AppResolution.Unique u
+                    ? $"Close the application '{u.App.DisplayName}'"
+                    : $"Terminate the process '{args.GetString("name")}'",
+                (args, _) => Task.FromResult(TerminationGuard.Check(args.GetString("name"), ops.Snapshot(), ownPid, catalog).Refusal)),
         ]);
     }
+
+    public static bool MatchesHint(AppEntry app, ProcessInfo process) =>
+        app.ProcessHints.Any(h => string.Equals(h, process.Name, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsRunning(AppEntry app, IReadOnlyList<ProcessInfo> processes) => processes.Any(p => MatchesHint(app, p));
+
+    public static string AmbiguityMessage(string? query, IReadOnlyList<AppEntry> candidates, string consequence) =>
+        $"Several applications match '{query}': {string.Join(", ", candidates.Select(c => c.DisplayName))}. {consequence}. Ask the owner which one they mean.";
+
+    /// <summary>Why an open request cannot go ahead before anything is executed, or null if it can.</summary>
+    public static ToolResult? OpenRefusal(AppResolution resolution, string? query) => resolution switch
+    {
+        AppResolution.Unique => null,
+        AppResolution.Ambiguous ambiguous => ToolResult.Error(AmbiguityMessage(query, ambiguous.Candidates, "Nothing was opened")),
+        AppResolution.Restricted => ToolResult.Error("That is a shell, terminal or system-management tool. JARVIS does not launch those, so nothing was opened."),
+        _ => ToolResult.Error($"No installed application matches '{query}'. Nothing was opened. Try find_applications to see what is installed."),
+    };
 
     private static StatusJson StatusToJson(SystemStatus s) => new(
         s.MachineName,
@@ -151,7 +237,7 @@ public interface IReversibleActionExecutor
 }
 
 /// <summary>A running process as the tools see it. No command line, ever.</summary>
-public sealed record ProcessInfo(string Name, int Pid, long WorkingSetBytes, int SessionId);
+public sealed record ProcessInfo(string Name, int Pid, long WorkingSetBytes, int SessionId, int ParentPid = 0);
 
 /// <summary>The only way tools touch processes; tests replace it.</summary>
 public interface IProcessOperations
@@ -174,7 +260,7 @@ public sealed class SystemProcessOperations : IProcessOperations
             {
                 try
                 {
-                    result.Add(new ProcessInfo(process.ProcessName, process.Id, process.WorkingSet64, process.SessionId));
+                    result.Add(new ProcessInfo(process.ProcessName, process.Id, process.WorkingSet64, process.SessionId, ProcessParents.Of(process.Id)));
                 }
                 catch (Exception failure) when (failure is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
                 {
@@ -186,9 +272,14 @@ public sealed class SystemProcessOperations : IProcessOperations
         return result;
     }
 
-    public void Start(string executablePath)
+    /// <summary>
+    /// Starts a trusted catalog launch target: a <c>shell:AppsFolder\...</c> reference or a Start Menu shortcut, which the shell opens
+    /// exactly as the Start menu would. Targets only ever come from the application catalog, never from the model; no arguments are added.
+    /// </summary>
+    public void Start(string launchTarget)
     {
-        using var started = Process.Start(new ProcessStartInfo(executablePath) { UseShellExecute = false });
+        var viaShell = launchTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || launchTarget.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+        using var started = Process.Start(new ProcessStartInfo(launchTarget) { UseShellExecute = viaShell });
     }
 
     public bool Terminate(int pid)
@@ -222,55 +313,76 @@ public static class ProcessNames
             name = name[..^4];
         }
 
-        return name.Length is 0 or > 64 || name.All(char.IsDigit) || !name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_' or ' ')
+        return name.Length is 0 or > 64 || name.All(char.IsDigit) || !name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_' or ' ' or '+')
             ? null
             : name;
     }
 }
 
-public sealed record AllowedApplication(string DisplayName, string ExecutablePath);
-
-/// <summary>
-/// The only applications JARVIS can open: a fixed allowlist mapped to fixed Windows paths. Arbitrary paths, switches and command
-/// strings never resolve.
-/// </summary>
-public static class ApplicationAllowlist
+/// <summary>The parent process id of a process, read with the least access Windows allows. 0 when it cannot be read.</summary>
+internal static class ProcessParents
 {
-    private static readonly string System32 = Environment.SystemDirectory;
-    private static readonly string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-
-    private static readonly AllowedApplication Notepad = new("Notepad", Path.Combine(System32, "notepad.exe"));
-    private static readonly AllowedApplication Calculator = new("Calculator", Path.Combine(System32, "calc.exe"));
-    private static readonly AllowedApplication Explorer = new("File Explorer", Path.Combine(Windows, "explorer.exe"));
-
-    private static readonly Dictionary<string, AllowedApplication> Aliases = new(StringComparer.OrdinalIgnoreCase)
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct BasicInformation
     {
-        ["notepad"] = Notepad,
-        ["notepad.exe"] = Notepad,
-        ["المفكرة"] = Notepad,
-        ["calculator"] = Calculator,
-        ["calc"] = Calculator,
-        ["calc.exe"] = Calculator,
-        ["الحاسبة"] = Calculator,
-        ["file explorer"] = Explorer,
-        ["explorer"] = Explorer,
-        ["explorer.exe"] = Explorer,
-        ["windows explorer"] = Explorer,
-        ["مستكشف الملفات"] = Explorer,
-    };
+        public IntPtr ExitStatus;
+        public IntPtr PebBaseAddress;
+        public IntPtr AffinityMask;
+        public IntPtr BasePriority;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+    }
 
-    public static IReadOnlyList<string> DisplayNames => ["Notepad", "Calculator", "File Explorer"];
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
 
-    public static AllowedApplication? Resolve(string? name) =>
-        name is not null && Aliases.TryGetValue(name.Trim(), out var app) ? app : null;
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr handle, int informationClass, ref BasicInformation information, int length, out int returned);
+
+    public static int Of(int pid)
+    {
+        try
+        {
+            var handle = OpenProcess(0x1000, false, pid);
+            if (handle == IntPtr.Zero)
+            {
+                return 0;
+            }
+
+            try
+            {
+                var information = new BasicInformation();
+                return NtQueryInformationProcess(handle, 0, ref information, System.Runtime.InteropServices.Marshal.SizeOf<BasicInformation>(), out _) == 0
+                    ? (int)information.InheritedFromUniqueProcessId
+                    : 0;
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+        }
+        catch (Exception failure) when (failure is DllNotFoundException or EntryPointNotFoundException or System.ComponentModel.Win32Exception)
+        {
+            return 0;
+        }
+    }
 }
 
-public sealed record TerminationCheck(ToolResult? Refusal, ProcessInfo? Target);
+/// <summary>The outcome of a termination check: a refusal, or the application's processes to close, main process first.</summary>
+public sealed record TerminationCheck(ToolResult? Refusal, IReadOnlyList<ProcessInfo> Targets, bool NotRunning = false)
+{
+    public ProcessInfo? Target => Targets.Count > 0 ? Targets[0] : null;
+}
 
 /// <summary>
-/// Decides, from a process snapshot, whether a termination request may proceed: valid plain name, not JARVIS itself or the process
-/// that hosts it, not a protected or session-0 system process, and exactly one matching instance. Several matches are never
-/// terminated together; the result tells the model how many there are so it can ask the owner.
+/// Decides, from a process snapshot, whether a termination request may proceed: a valid plain name, not JARVIS itself or the process
+/// that hosts it, not a protected, shell or session-0 system process, and exactly one running instance of the application. An
+/// application that runs as a tree of same-named processes (browsers, Electron apps) has one main process whose parent is not one
+/// of them; that group is closed together. Several separate instances are never closed together: the result says how many there are
+/// so the owner can decide. A name that matches several installed applications is refused with the candidates.
 /// </summary>
 public static class TerminationGuard
 {
@@ -282,12 +394,12 @@ public static class TerminationGuard
         "dotnet", "jarvis", "jarvis.host", "testhost", "vsdbg", "devenv", "windowsterminal", "powershell", "pwsh", "cmd",
     };
 
-    public static TerminationCheck Check(string? rawName, IReadOnlyList<ProcessInfo> processes, int ownProcessId)
+    public static TerminationCheck Check(string? rawName, IReadOnlyList<ProcessInfo> processes, int ownProcessId, IApplicationCatalog? catalog = null)
     {
         var name = ProcessNames.Normalize(rawName);
         if (name is null)
         {
-            return Refuse("That is not a valid process name. Provide a plain process name, not a PID or path.");
+            return Refuse("That is not a valid process name. Provide a plain application or process name, not a PID or path.");
         }
 
         if (Protected.Contains(name))
@@ -295,7 +407,30 @@ public static class TerminationGuard
             return Refuse($"'{name}' is a protected system, development or JARVIS process and will not be terminated.");
         }
 
-        var matches = processes.Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).ToList();
+        IReadOnlyList<string> names = [name];
+        var label = name;
+        switch (catalog?.Resolve(rawName))
+        {
+            case AppResolution.Unique unique:
+                label = unique.App.DisplayName;
+                names = unique.App.ProcessHints.Count > 0 ? unique.App.ProcessHints : [name];
+                break;
+            case AppResolution.Ambiguous ambiguous:
+                return Refuse(WindowsTools.AmbiguityMessage(rawName, ambiguous.Candidates, "Nothing was terminated"));
+            case AppResolution.Restricted:
+                return Refuse($"'{name}' is a shell or system-management tool and will not be terminated.");
+        }
+
+        if (names.Any(n => Protected.Contains(n)))
+        {
+            names = [.. names.Where(n => !Protected.Contains(n))];
+            if (names.Count == 0)
+            {
+                return Refuse($"'{label}' is a protected system, development or JARVIS process and will not be terminated.");
+            }
+        }
+
+        var matches = processes.Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).ToList();
         if (matches.Any(p => p.Pid == ownProcessId))
         {
             return Refuse("JARVIS will not terminate itself.");
@@ -303,18 +438,23 @@ public static class TerminationGuard
 
         if (matches.Count == 0)
         {
-            return Refuse($"No running process named '{name}' was found.");
+            return new TerminationCheck(ToolResult.Error($"'{label}' is not running."), [], NotRunning: true);
         }
 
         if (matches.Any(p => p.SessionId == 0))
         {
-            return Refuse($"'{name}' is a system service process and will not be terminated.");
+            return Refuse($"'{label}' is a system service process and will not be terminated.");
         }
 
-        return matches.Count > 1
-            ? Refuse($"There are {matches.Count} running processes named '{name}' (PIDs: {string.Join(", ", matches.Select(p => p.Pid).Take(WindowsTools.MaxPidsReported))}). Nothing was terminated; ask the owner what to do.")
-            : new TerminationCheck(null, matches[0]);
+        var pids = matches.Select(p => p.Pid).ToHashSet();
+        var roots = matches.Where(p => !pids.Contains(p.ParentPid)).ToList();
+        if (roots.Count != 1)
+        {
+            return Refuse($"There are {roots.Count} separate running instances of '{label}' (PIDs: {string.Join(", ", roots.Select(p => p.Pid).Take(WindowsTools.MaxPidsReported))}). Nothing was terminated; ask the owner what to do.");
+        }
+
+        return new TerminationCheck(null, [roots[0], .. matches.Where(p => p.Pid != roots[0].Pid)]);
     }
 
-    private static TerminationCheck Refuse(string message) => new(ToolResult.Error(message), null);
+    private static TerminationCheck Refuse(string message) => new(ToolResult.Error(message), []);
 }

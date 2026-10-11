@@ -239,14 +239,14 @@ public class GroqClientTests
         var step = 0;
         var handler = new FakeHandler((_, _) => step++ switch
         {
-            0 => Json(HttpStatusCode.OK, Choice("{\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"open_application\",\"arguments\":\"{\\\"name\\\":\\\"notepad\\\"}\"}}]}")),
+            0 => Json(HttpStatusCode.OK, Choice("{\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"terminate_process\",\"arguments\":\"{\\\"name\\\":\\\"notepad\\\"}\"}}]}")),
             1 => Json(HttpStatusCode.OK, Choice("{\"content\":\"Cancelled\"}")),
             2 => Json(HttpStatusCode.TooManyRequests, "{}"),
             _ => Json(HttpStatusCode.OK, Choice("{\"content\":\"back\"}")),
         });
         var executor = new FakeExecutor();
         var gate = new AutoGate(false);
-        var brain = new BrainService(Client(handler), WindowsTools.CreateRegistry(new StatusStub(), executor, new RecordingProcesses(), 999), gate);
+        var brain = new BrainService(Client(handler), WindowsTools.CreateRegistry(new StatusStub(), executor, new RecordingProcesses(new ProcessInfo("notepad", 4242, 1, 1)), 999, TestApps.Catalog), gate);
 
         var denied = await brain.RespondAsync("افتح Notepad");
         Assert.Equal("Cancelled", denied.Text);

@@ -260,16 +260,19 @@ public class WindowsToolsTests
         Assert.IsType<ToolValidation.Valid>(registry.Validate(new ToolCall("1", tool, json)));
 
     [Fact]
-    public void The_tool_set_is_exactly_the_six_approved_tools_with_registry_owned_safety()
+    public void The_tool_set_is_exactly_the_approved_tools_with_registry_owned_safety()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(), null, TestApps.Catalog);
         var expected = new Dictionary<string, ToolSafety>
         {
             ["get_system_status"] = ToolSafety.ReadOnlySafe,
             ["list_processes"] = ToolSafety.ReadOnlySafe,
             ["is_process_running"] = ToolSafety.ReadOnlySafe,
             ["list_fixed_drives"] = ToolSafety.ReadOnlySafe,
-            ["open_application"] = ToolSafety.ReversibleAction,
+            ["find_applications"] = ToolSafety.ReadOnlySafe,
+            ["list_installed_applications"] = ToolSafety.ReadOnlySafe,
+            ["is_application_running"] = ToolSafety.ReadOnlySafe,
+            ["open_application"] = ToolSafety.LowRiskAction,
             ["terminate_process"] = ToolSafety.ReversibleAction,
         };
         Assert.Equal(expected.OrderBy(p => p.Key).Select(p => (p.Key, p.Value)), registry.Tools.OrderBy(t => t.Name).Select(t => (t.Name, t.Safety)));
@@ -278,17 +281,17 @@ public class WindowsToolsTests
     [Fact]
     public void There_is_no_shell_path_pid_or_destructive_tool_or_parameter()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(), null, TestApps.Catalog);
         string[] forbidden = ["shell", "powershell", "cmd", "exec", "execute", "run", "command", "delete", "remove", "format", "shutdown", "reboot", "registry", "install", "write", "download", "kill"];
         Assert.DoesNotContain(registry.Tools, t => t.Name.Split('_').Any(word => forbidden.Contains(word, StringComparer.OrdinalIgnoreCase)));
         Assert.DoesNotContain(registry.Tools.SelectMany(t => t.Parameters), p => new[] { "pid", "path", "command", "args", "arguments", "exe", "file" }.Contains(p.Name, StringComparer.OrdinalIgnoreCase));
-        Assert.Equal(Enum.GetNames<ToolSafety>().Order(), ["ReadOnlySafe", "ReversibleAction"]);
+        Assert.Equal(Enum.GetNames<ToolSafety>().Order(), ["LowRiskAction", "ReadOnlySafe", "ReversibleAction"]);
     }
 
     [Fact]
     public void Every_tool_schema_forbids_extra_properties()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(), null, TestApps.Catalog);
         foreach (var definition in registry.LlmDefinitions)
         {
             using var schema = JsonDocument.Parse(definition.ParametersSchemaJson);
@@ -300,7 +303,7 @@ public class WindowsToolsTests
     public async Task get_system_status_reuses_the_real_provider_and_returns_bounded_structured_data()
     {
         var status = new FakeStatus();
-        var registry = WindowsTools.CreateRegistry(status, new FakeExecutor(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(status, new FakeExecutor(), new FakeProcesses(), null, TestApps.Catalog);
         var valid = Valid(registry, "get_system_status");
         var result = await valid.Tool.Execute(valid.Arguments, default);
         Assert.True(result.Success);
@@ -315,7 +318,7 @@ public class WindowsToolsTests
     public async Task list_fixed_drives_reuses_the_same_status_data()
     {
         var status = new FakeStatus();
-        var registry = WindowsTools.CreateRegistry(status, new FakeExecutor(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(status, new FakeExecutor(), new FakeProcesses(), null, TestApps.Catalog);
         var valid = Valid(registry, "list_fixed_drives");
         var result = await valid.Tool.Execute(valid.Arguments, default);
         using var json = JsonDocument.Parse(result.Content);
@@ -327,7 +330,7 @@ public class WindowsToolsTests
     public async Task list_processes_is_bounded_sorted_grouped_and_has_no_command_lines()
     {
         var many = Enumerable.Range(1, 200).Select(i => new ProcessInfo($"proc{i % 100}", i, i * 1_048_576L, 1)).ToArray();
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(many));
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(many), null, TestApps.Catalog);
 
         var defaultCall = Valid(registry, "list_processes");
         var result = await defaultCall.Tool.Execute(defaultCall.Arguments, default);
@@ -348,7 +351,7 @@ public class WindowsToolsTests
     [Fact]
     public async Task is_process_running_matches_by_normalized_name_and_reports_pids()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(new ProcessInfo("Notepad", 111, 1, 1), new ProcessInfo("Notepad", 222, 1, 1), new ProcessInfo("calc", 5, 1, 1)));
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(new ProcessInfo("Notepad", 111, 1, 1), new ProcessInfo("Notepad", 222, 1, 1), new ProcessInfo("calc", 5, 1, 1)), null, TestApps.Catalog);
         var yes = Valid(registry, "is_process_running", "{\"name\":\"notepad.exe\"}");
         using var found = JsonDocument.Parse((await yes.Tool.Execute(yes.Arguments, default)).Content);
         Assert.True(found.RootElement.GetProperty("running").GetBoolean());
@@ -360,58 +363,12 @@ public class WindowsToolsTests
         Assert.False((await bad.Tool.Execute(bad.Arguments, default)).Success);
     }
 
-    [Theory]
-    [InlineData("Notepad", "Notepad")]
-    [InlineData("notepad.exe", "Notepad")]
-    [InlineData("  NOTEPAD ", "Notepad")]
-    [InlineData("المفكرة", "Notepad")]
-    [InlineData("Calculator", "Calculator")]
-    [InlineData("calc", "Calculator")]
-    [InlineData("File Explorer", "File Explorer")]
-    [InlineData("explorer", "File Explorer")]
-    public void Allowlisted_applications_resolve_to_fixed_system_paths(string name, string display)
-    {
-        var app = ApplicationAllowlist.Resolve(name);
-        Assert.NotNull(app);
-        Assert.Equal(display, app!.DisplayName);
-        Assert.True(Path.IsPathRooted(app.ExecutablePath));
-        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), app.ExecutablePath, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Theory]
-    [InlineData("C:\\Windows\\System32\\cmd.exe")]
-    [InlineData("cmd")]
-    [InlineData("powershell")]
-    [InlineData("notepad.exe C:\\secret.txt")]
-    [InlineData("notepad && calc")]
-    [InlineData("..\\..\\evil.exe")]
-    [InlineData("\\\\server\\share\\x.exe")]
-    [InlineData("chrome")]
-    [InlineData("")]
-    public async Task Anything_outside_the_allowlist_is_refused_before_approval_and_never_started(string name)
-    {
-        var ops = new FakeProcesses();
-        var executor = new FakeExecutor();
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops);
-        Assert.Null(ApplicationAllowlist.Resolve(name));
-        var validation = registry.Validate(new ToolCall("1", "open_application", JsonSerializer.Serialize(new { name })));
-        if (validation is ToolValidation.Valid valid)
-        {
-            var refusal = await valid.Tool.Precheck!(valid.Arguments, default);
-            Assert.NotNull(refusal);
-            Assert.False(refusal!.Success);
-            Assert.Contains("Unsupported application", refusal.Content);
-        }
-
-        Assert.Empty(ops.Started);
-    }
-
     [Fact]
-    public async Task open_application_hands_the_approved_call_to_the_protected_executor_and_never_starts_windows_code_itself()
+    public async Task open_application_hands_the_call_to_the_protected_executor_and_never_starts_windows_code_itself()
     {
         var ops = new FakeProcesses();
         var executor = new FakeExecutor();
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops);
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops, null, TestApps.Catalog);
         var valid = Valid(registry, "open_application", "{\"name\":\"notepad\"}");
         Assert.Null(await valid.Tool.Precheck!(valid.Arguments, default));
         Assert.Contains("Notepad", valid.Tool.Describe(valid.Arguments));
@@ -481,9 +438,9 @@ public class WindowsToolsTests
     {
         var many = Check("notepad", 1, new ProcessInfo("notepad", 10, 1, 1), new ProcessInfo("Notepad", 11, 1, 1));
         Assert.Null(many.Target);
-        Assert.Contains("2 running processes", many.Refusal!.Content);
+        Assert.Contains("2 separate running instances", many.Refusal!.Content);
         Assert.Contains("10", many.Refusal.Content);
-        Assert.Contains("No running process", Check("ghost", 1).Refusal!.Content);
+        Assert.Contains("not running", Check("ghost", 1).Refusal!.Content);
         var one = Check("notepad", 1, new ProcessInfo("notepad", 10, 1, 1));
         Assert.Null(one.Refusal);
         Assert.Equal(10, one.Target!.Pid);
@@ -494,7 +451,7 @@ public class WindowsToolsTests
     {
         var ops = new FakeProcesses(new ProcessInfo("notepad", 10, 1, 1), new ProcessInfo("twice", 20, 1, 1), new ProcessInfo("twice", 21, 1, 1));
         var executor = new FakeExecutor();
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops, ownProcessId: 999);
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), executor, ops, ownProcessId: 999, applications: TestApps.Catalog);
 
         var ambiguous = Valid(registry, "terminate_process", "{\"name\":\"twice\"}");
         Assert.NotNull(await ambiguous.Tool.Precheck!(ambiguous.Arguments, default));
@@ -509,7 +466,7 @@ public class WindowsToolsTests
     [Fact]
     public void The_model_cannot_pass_a_pid_to_terminate_process()
     {
-        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses());
+        var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(), null, TestApps.Catalog);
         Assert.IsType<ToolValidation.Invalid>(registry.Validate(new ToolCall("1", "terminate_process", "{\"pid\":4}")));
         Assert.IsType<ToolValidation.Invalid>(registry.Validate(new ToolCall("1", "terminate_process", "{\"name\":\"a\",\"pid\":4}")));
     }

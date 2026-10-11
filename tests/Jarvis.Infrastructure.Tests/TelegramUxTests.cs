@@ -8,7 +8,7 @@ public class TelegramApprovalUxTests
 {
     private const long Owner = TelegramRig.Owner;
 
-    private static readonly LlmResponse OpenNotepad = TelegramRig.Call("open_application", "{\"name\":\"Notepad\"}");
+    private static readonly LlmResponse OpenNotepad = TelegramRig.Call("terminate_process", "{\"name\":\"notepad\"}");
 
     private sealed class Rig : IDisposable
     {
@@ -21,10 +21,10 @@ public class TelegramApprovalUxTests
         public Rig(CountingLlm llm, Harness? existing = null, RecordingProcesses? processes = null)
         {
             _owns = existing is null;
-            Harness = existing ?? new Harness(processes ?? new RecordingProcesses());
+            Harness = existing ?? new Harness(processes ?? new RecordingProcesses(new ProcessInfo("notepad", 4242, 1, 1)));
             var store = new PendingApprovalStore(Harness.Database);
             var observed = new ObservedExecutor(Harness.Runtime.Executor);
-            var registry = WindowsTools.CreateRegistry(new StatusStub(), observed, Harness.Processes, 999);
+            var registry = WindowsTools.CreateRegistry(new StatusStub(), observed, Harness.Processes, 999, Harness.Runtime.Catalog);
             var gate = new TelegramApprovalGate(Api, store, Owner, Time);
             Transport = new TelegramTransport(Api, Owner, new BrainService(llm, registry, gate), gate, store, registry, Time, TextWriter.Null);
             observed.Executed += Transport.OnExecutedAsync;
@@ -70,7 +70,7 @@ public class TelegramApprovalUxTests
         var buttons = await rig.Api.WaitForApprovalAsync(1);
 
         var message = rig.Api.Messages.Single(m => m.Buttons is not null);
-        Assert.Equal("JARVIS wants to:\nOpen the application 'Notepad'", message.Text);
+        Assert.Equal("JARVIS wants to:\nClose the application 'Notepad'", message.Text);
         AssertClean(message.Text);
         var id = buttons[0].Data[2..];
         Assert.DoesNotContain(id, message.Text);
@@ -89,8 +89,8 @@ public class TelegramApprovalUxTests
         await rig.Transport.HandleAsync(TelegramRig.Press(buttons[0].Data), default);
         await turn;
 
-        Assert.Single(rig.Harness.Processes.Started);
-        Assert.Equal("✅ Approved — Notepad opened.", rig.Api.Edits.Last());
+        Assert.Single(rig.Harness.Processes.Terminated);
+        Assert.Equal("✅ Approved — Notepad closed.", rig.Api.Edits.Last());
         Assert.All(rig.Api.Edits, AssertClean);
         // Only the approval request and the Brain's own natural reply were ever sent as messages.
         Assert.Equal(2, rig.Api.Messages.Length);
@@ -108,7 +108,7 @@ public class TelegramApprovalUxTests
         await turn;
 
         Assert.Equal(["❌ Denied."], rig.Api.Edits);
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.All(rig.Api.Messages.Skip(1), m => AssertClean(m.Text));
     }
 
@@ -128,7 +128,7 @@ public class TelegramApprovalUxTests
 
         Assert.Equal("⌛ Request expired.", rig.Api.Edits.Last());
         Assert.Equal(["Expired"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn);
     }
@@ -168,7 +168,7 @@ public class TelegramApprovalUxTests
     [Fact]
     public async Task A_failed_approved_action_shows_a_safe_plain_message_without_exception_text()
     {
-        var processes = new RecordingProcesses { OnStart = () => throw new IOException("boom SECRET-DETAIL") };
+        var processes = new RecordingProcesses(new ProcessInfo("notepad", 4242, 1, 1)) { OnTerminate = _ => throw new IOException("boom SECRET-DETAIL") };
         using var rig = new Rig(new CountingLlm(OpenNotepad, TelegramRig.Say("It failed")), processes: processes);
         var turn = rig.Transport.HandleAsync(TelegramRig.Text("open notepad"), default);
         var buttons = await rig.Api.WaitForApprovalAsync(1);
@@ -196,7 +196,7 @@ public class TelegramApprovalUxTests
         await rig.Transport.HandleAsync(TelegramRig.Press(buttons[0].Data), default);
         await rig.Transport.HandleAsync(TelegramRig.Press(buttons[1].Data), default);
 
-        Assert.Single(rig.Harness.Processes.Started);
+        Assert.Single(rig.Harness.Processes.Terminated);
         Assert.Equal(edits, rig.Api.Edits.Count);
         Assert.Equal(sent, rig.Api.Messages.Length);
         Assert.Equal("Already handled.", rig.Api.Answers.Last());

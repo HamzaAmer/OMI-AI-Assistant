@@ -3,6 +3,7 @@ using Jarvis.Brain;
 using Jarvis.Host;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Platform;
+using Jarvis.Infrastructure.Windows;
 using Jarvis.Infrastructure.Telegram;
 
 namespace Jarvis.Infrastructure.Tests;
@@ -107,7 +108,7 @@ internal sealed class TelegramRig : IDisposable
     public TelegramRig(CountingLlm llm, Harness? existing = null)
     {
         _ownsHarness = existing is null;
-        Harness = existing ?? new Harness(new RecordingProcesses());
+        Harness = existing ?? new Harness(new RecordingProcesses(new ProcessInfo("notepad", 4242, 1, 1)));
         Llm = llm;
         var store = Store = new PendingApprovalStore(Harness.Database);
         var gate = new TelegramApprovalGate(Api, store, Owner, Time);
@@ -159,7 +160,7 @@ public class TelegramSettingsTests
 
 public class TelegramTransportTests
 {
-    private static readonly LlmResponse OpenNotepad = TelegramRig.Call("open_application", "{\"name\":\"notepad\"}");
+    private static readonly LlmResponse OpenNotepad = TelegramRig.Call("terminate_process", "{\"name\":\"notepad\"}");
 
     [Fact]
     public async Task Only_the_owner_numeric_id_in_a_private_chat_is_served()
@@ -209,7 +210,7 @@ public class TelegramTransportTests
         var request = await rig.Api.WaitForButtonsAsync();
 
         // Nothing has happened yet; the request is durable and the buttons carry only an opaque id.
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.All(request.Buttons!, b => Assert.DoesNotContain("notepad", b.Data, StringComparison.OrdinalIgnoreCase));
         Assert.Equal(["Pending"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
         var approve = request.Buttons![0].Data;
@@ -218,7 +219,7 @@ public class TelegramTransportTests
         await turn;
         await rig.Transport.HandleAsync(TelegramRig.Press(approve), default);
 
-        Assert.Single(rig.Harness.Processes.Started);
+        Assert.Single(rig.Harness.Processes.Terminated);
         Assert.Equal(["Approved"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
         Assert.Equal(TelegramRig.Owner.ToString(), rig.Harness.Scalars("SELECT CAST(decided_by AS TEXT) FROM pending_approvals").Single());
         Assert.Equal("Notepad is open", rig.Api.Messages[^1].Text);
@@ -237,7 +238,7 @@ public class TelegramTransportTests
         await turn;
         await rig.Transport.HandleAsync(TelegramRig.Press(request.Buttons[0].Data), default);
 
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.Empty(rig.Harness.AuditLines);
         Assert.Empty(rig.Harness.Scalars("SELECT id FROM tasks"));
         Assert.Equal(["Denied"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
@@ -253,7 +254,7 @@ public class TelegramTransportTests
 
         await rig.Transport.HandleAsync(TelegramRig.Press(request.Buttons![0].Data, user: 999), default);
 
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.Equal(["Pending"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
         Assert.Empty(rig.Api.Answers);
         await cancel.CancelAsync();
@@ -271,7 +272,7 @@ public class TelegramTransportTests
         rig.Time.Advance(TimeSpan.FromMinutes(11));
         await rig.Transport.HandleAsync(TelegramRig.Press(request.Buttons![0].Data), default);
 
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.Equal(["Expired"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
         Assert.Equal("⌛ Request expired.", rig.Api.Edits.Last());
         await cancel.CancelAsync();
@@ -295,7 +296,7 @@ public class TelegramTransportTests
 
         await rig.Transport.HandleAsync(TelegramRig.Press(request.Buttons![0].Data), default);
 
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.Equal(["Denied"], rig.Harness.Scalars("SELECT state FROM pending_approvals"));
         Assert.Contains("could not be verified", rig.Api.Edits.Last());
         await cancel.CancelAsync();
@@ -312,7 +313,7 @@ public class TelegramTransportTests
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => rig.Transport.HandleAsync(TelegramRig.Press(approve), default))));
         await turn;
 
-        Assert.Single(rig.Harness.Processes.Started);
+        Assert.Single(rig.Harness.Processes.Terminated);
         Assert.Equal(7, rig.Api.Answers.Count(a => a == "Already handled."));
     }
 
@@ -329,7 +330,7 @@ public class TelegramTransportTests
         await rig.Transport.HandleAsync(TelegramRig.Press(approve), default);
         await Task.WhenAll(first, second);
 
-        Assert.Single(rig.Harness.Processes.Started);
+        Assert.Single(rig.Harness.Processes.Terminated);
         Assert.Contains(rig.Api.Messages, m => m.Text == "opened");
         Assert.Contains(rig.Api.Messages, m => m.Text == "status ok");
     }
@@ -343,7 +344,7 @@ public class TelegramTransportTests
         var approve = (await before.Api.WaitForButtonsAsync()).Buttons![0].Data;
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn);
-        Assert.Empty(before.Harness.Processes.Started);
+        Assert.Empty(before.Harness.Processes.Terminated);
 
         // "Restart": a new runtime, Brain, gate and transport over the same data directory; the Brain turn that asked is gone.
         using var restarted = new Harness(before.Harness.Processes, null, before.Harness.Directory);
@@ -352,9 +353,9 @@ public class TelegramTransportTests
         await after.Transport.HandleAsync(TelegramRig.Press(approve), default);
 
         Assert.Equal(0, after.Llm.Calls);
-        Assert.Single(before.Harness.Processes.Started);
+        Assert.Single(before.Harness.Processes.Terminated);
         Assert.Equal(["Approved"], restarted.Scalars("SELECT state FROM pending_approvals"));
-        Assert.Equal("✅ Approved — Notepad opened.", after.Api.Edits.Last());
+        Assert.Equal("✅ Approved — Notepad closed.", after.Api.Edits.Last());
         Assert.Empty(after.Api.Messages);
         Assert.Equal(["SUCCEEDED"], restarted.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
         Assert.NotEmpty(restarted.AuditLines);

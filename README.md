@@ -1,13 +1,23 @@
 # JARVIS
 
-**Current milestone: JARVIS v0.1 — ALIVE** (working end to end)
+**Current milestone: JARVIS DEVICE CONTROL v1 — applications** (on top of JARVIS v0.1, which is alive end to end)
+
+- **Dynamic application discovery:** JARVIS finds the installed desktop applications itself (the Windows Start apps list, Start Menu shortcuts and a few built-in Windows apps), with no fixed allowlist and no disk scan. Uninstallers, help links and other noise are dropped; the catalog is cached, refreshed at startup and on a miss.
+- **Natural app lookup:** "افتح Spotify", "open Discord", "vscode", "chrome": deterministic matching by exact or normalized name, aliases, then prefix or contains. If several apps match, JARVIS asks which one and never guesses.
+- **Auto-launch of ordinary apps:** opening an installed ordinary application needs no approval. The model supplies only a name; the launch target comes from the trusted catalog. It still goes through the protected path: Policy (a standing low-risk grant, never a fake owner approval) → durable Audit Intent → Capability Runtime / PEP → Windows → Completion → Task closure.
+- **Guarded termination:** closing an application always needs the owner's approval (local `[y/N]` or Telegram buttons). JARVIS finds the application's main process; it refuses JARVIS itself, system and protected processes, and several separate instances.
+- **Safety:** no arbitrary executable paths, command lines or arguments from the model; shells, terminals, script interpreters and system-management tools (PowerShell, cmd, Windows Terminal, Registry Editor, Task Scheduler, policy and services tools, disk tools, elevated apps) are refused; every side effect still uses Policy/Audit/PEP.
+- **Tools:** read-only `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives`, `find_applications`, `list_installed_applications`, `is_application_running`; device actions `open_application` (low-risk) and `terminate_process` (approval). Local chat and Telegram behave the same.
+- This is application control only, not full Windows control.
+
+**JARVIS v0.1 — ALIVE** (working end to end)
 
 - **Working interfaces:** local CLI (`status`, `tasks`), local natural-language chat (`chat`), and Telegram natural-language chat (`telegram`).
 - **LLM providers:** Groq (default), Gemini, OpenRouter.
 - **Working capabilities:** `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives` (read-only); `open_application`, `terminate_process` (reversible, owner-approved).
 - **Protected action path:** Owner Approval → Policy → Durable Audit Intent → Capability Runtime / PEP → Windows → Completion → Task Closure.
 - **Telegram security:** numeric owner user ID only; durable one-time approvals; expiry; restart persistence; replay protection; typed text never counts as approval.
-- **Development direction:** VERTICAL-SLICE PRODUCT DEVELOPMENT. **Next product milestone: JARVIS DEVICE CONTROL v1** (not started).
+- **Development direction:** VERTICAL-SLICE PRODUCT DEVELOPMENT.
 
 Architecture-first phase: **COMPLETE**. Current product-development mode: **VERTICAL SLICES**.
 
@@ -40,7 +50,7 @@ Local approvals (`chat`) remain non-persistent and one-shot.
 
 Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\JARVIS` (override with `JARVIS_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
 
-Next product milestone: JARVIS DEVICE CONTROL v1 (not started).
+Current product milestone: JARVIS DEVICE CONTROL v1 (application control in place; more device capabilities later).
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 
@@ -184,4 +194,4 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 
 ## Next milestone
 
-**JARVIS DEVICE CONTROL v1** (not started). JARVIS v0.1 is alive: Telegram or local chat, an LLM provider, the shared Brain and tool registry, and the protected action path. Development continues as vertical-slice product work on top of the frozen Core and Application layers.
+**JARVIS DEVICE CONTROL v1** continues: application control is in place (discovery, auto-launch of ordinary apps, guarded close). Further device capabilities come as new vertical slices on top of the frozen Core and Application layers, each through the same protected path.

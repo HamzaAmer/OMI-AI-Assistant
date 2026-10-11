@@ -5,6 +5,7 @@ using Jarvis.Application.TaskWorkflows;
 using Jarvis.Brain;
 using Jarvis.Core.Contracts;
 using Jarvis.Core.Identity;
+using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Platform;
 using Jarvis.Infrastructure.Windows;
@@ -12,9 +13,10 @@ using Jarvis.Infrastructure.Windows;
 namespace Jarvis.Infrastructure.Runtime;
 
 /// <summary>
-/// The product bridge between the Brain and the protected Application model. When the owner has approved a reversible Brain tool call,
-/// the Brain hands it here; this service turns it into the ordinary Application flow and never touches Windows itself:
-/// create a Task, record the owner's approval, ready and start the Task, register the Operation, bind its immutable capability
+/// The product bridge between the Brain and the protected Application model. A Brain tool call that changes the device reaches it
+/// either after the owner approved that exact call (closing an application) or as a low-risk class under the standing local policy
+/// (opening an ordinary catalog application); this service turns it into the ordinary Application flow and never touches Windows itself:
+/// create a Task, record the authorization (owner approval or policy grant, never one disguised as the other), ready and start the Task, register the Operation, bind its immutable capability
 /// invocation, start its first attempt, then ExecuteProtectedCapabilityAsync (Policy, durable Audit Intent, Capability Runtime,
 /// completion). Every transition, completion and Unknown Outcome rule is the Application's and Core's own; none is reproduced here.
 /// An approval is necessary but not sufficient: Policy and the Runtime decide again.
@@ -26,7 +28,8 @@ public sealed class ProtectedActionService(
     TaskClosureService closure,
     OwnerApprovalLedger ledger,
     SqliteInvocationStore invocations,
-    IIdentityGenerator identities) : IReversibleActionExecutor
+    IIdentityGenerator identities,
+    IApplicationCatalog catalog) : IReversibleActionExecutor
 {
     private static readonly ActorIdentity Actor = ActorIdentity.ForAgent(AgentId.Create("jarvis"));
     private static readonly PrincipalId Owner = PrincipalId.Create("owner-local");
@@ -35,16 +38,23 @@ public sealed class ProtectedActionService(
     {
         ArgumentNullException.ThrowIfNull(approvedArguments);
 
-        // Only a call that really passed the Brain's approval gate, with exactly these arguments, may enter.
-        if (approvedArguments.ApprovalFingerprint is null
-            || !string.Equals(approvedArguments.ApprovalFingerprint, ApprovalFingerprint.Of(toolName, approvedArguments), StringComparison.Ordinal))
+        // The class of the action is fixed by the tool, never by the model: opening an installed application is the one low-risk class.
+        var lowRisk = toolName == WindowsTools.OpenApplication;
+
+        // Everything else only enters with an approval that really passed the approval gate, for exactly these arguments.
+        if (!lowRisk
+            && (approvedArguments.ApprovalFingerprint is null
+                || !string.Equals(approvedArguments.ApprovalFingerprint, ApprovalFingerprint.Of(toolName, approvedArguments), StringComparison.Ordinal)))
         {
             return ToolResult.Error("Not executed: this action was not approved by the owner.");
         }
 
-        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments) is not { } invocation)
+        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments, catalog) is not { } invocation)
         {
-            return ToolResult.Error("Not executed: this is not a supported protected action.");
+            return lowRisk
+                ? WindowsTools.OpenRefusal(catalog.Resolve(approvedArguments.GetString("name")), approvedArguments.GetString("name"))
+                  ?? ToolResult.Error("Not executed: this application cannot be opened.")
+                : ToolResult.Error("Not executed: this is not a supported protected action.");
         }
 
         var correlation = identities.NewCorrelationId();
@@ -55,7 +65,14 @@ public sealed class ProtectedActionService(
         }
 
         var taskId = created.Task.Id;
-        ledger.Issue(taskId, invocation);
+        if (lowRisk)
+        {
+            ledger.IssuePolicyGrant(taskId, invocation);
+        }
+        else
+        {
+            ledger.Issue(taskId, invocation);
+        }
 
         if (await tasks.MarkReadyAsync(new MarkTaskReadyRequest(taskId, Actor, Owner) { Correlation = correlation }, cancellationToken) is not TaskLifecycleResult.MarkedReady)
         {
@@ -133,7 +150,7 @@ public sealed class ProtectedActionService(
     {
         if (execution.IsSuccess)
         {
-            return ToolResult.Ok(new { status = "success", action = invocation.Describe, recorded = completion, task, audit });
+            return ToolResult.Ok(new { status = "success", action = invocation.Kind.ToString(), application = invocation.Readable, recorded = completion, task, audit });
         }
 
         if (execution.IsUnknownOutcome)

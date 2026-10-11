@@ -5,7 +5,7 @@ namespace Jarvis.Infrastructure.Tests;
 
 public class TelegramApprovalIsolationTests
 {
-    private static readonly LlmResponse OpenNotepad = TelegramRig.Call("open_application", "{\"name\":\"notepad\"}");
+    private static readonly LlmResponse OpenNotepad = TelegramRig.Call("terminate_process", "{\"name\":\"notepad\"}");
 
     private static List<string> States(TelegramRig rig) => rig.Harness.Scalars("SELECT state FROM pending_approvals ORDER BY created_at");
 
@@ -18,7 +18,7 @@ public class TelegramApprovalIsolationTests
         var a = await rig.Api.WaitForApprovalAsync(1);
         await rig.Transport.HandleAsync(TelegramRig.Press(a[1].Data), default);
         await turnA;
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.Contains("new approval", rig.Brain.History.Last(m => m.Role == ChatRole.Tool).Content!, StringComparison.OrdinalIgnoreCase);
 
         var turnB = rig.Transport.HandleAsync(TelegramRig.Text("افتح Notepad"), default);
@@ -30,14 +30,14 @@ public class TelegramApprovalIsolationTests
         await rig.Transport.HandleAsync(TelegramRig.Press(a[0].Data), default);
         await rig.Transport.HandleAsync(TelegramRig.Press(a[1].Data), default);
         Assert.Equal(["Denied", "Pending"], States(rig));
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
 
         await rig.Transport.HandleAsync(TelegramRig.Press(b[0].Data), default);
         await turnB;
         await rig.Transport.HandleAsync(TelegramRig.Press(b[0].Data), default);
         await rig.Transport.HandleAsync(TelegramRig.Press(a[0].Data), default);
 
-        Assert.Single(rig.Harness.Processes.Started);
+        Assert.Single(rig.Harness.Processes.Terminated);
         Assert.Equal(["Denied", "Approved"], States(rig));
         Assert.Equal(["SUCCEEDED"], rig.Harness.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
         Assert.Equal("opened", rig.Api.Messages[^1].Text);
@@ -60,7 +60,7 @@ public class TelegramApprovalIsolationTests
 
         Assert.False(typed.IsCompleted);
         Assert.Equal(["Pending"], States(rig));
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.Equal(1, rig.Llm.Calls);
         Assert.Contains(rig.Api.Messages, m => m.Text.Contains("typing cannot"));
 
@@ -68,7 +68,7 @@ public class TelegramApprovalIsolationTests
         await Task.WhenAll(turn, typed);
 
         Assert.Equal(["Denied"], States(rig));
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
         Assert.Empty(rig.Harness.AuditLines);
     }
 
@@ -89,11 +89,11 @@ public class TelegramApprovalIsolationTests
         // One pending approval at a time: the typed message became a fresh turn that asked for its own approval.
         Assert.Equal(["Denied", "Pending"], States(rig));
         Assert.NotEqual(a[0].Data[2..], b[0].Data[2..]);
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
 
         await rig.Transport.HandleAsync(TelegramRig.Press(b[0].Data), default);
         await typed;
-        Assert.Single(rig.Harness.Processes.Started);
+        Assert.Single(rig.Harness.Processes.Terminated);
         Assert.Equal(["Denied", "Approved"], States(rig));
     }
 
@@ -112,7 +112,7 @@ public class TelegramApprovalIsolationTests
         await rig.Transport.HandleAsync(TelegramRig.Press(second[1].Data), default);
         await Task.WhenAll(t1, t2);
         Assert.Equal(["Denied", "Denied"], States(rig));
-        Assert.Empty(rig.Harness.Processes.Started);
+        Assert.Empty(rig.Harness.Processes.Terminated);
     }
 
     [Fact]
@@ -140,11 +140,11 @@ public class TelegramApprovalIsolationTests
         using var restarted = new Harness(before.Harness.Processes, null, before.Harness.Directory);
         using var after = new TelegramRig(new CountingLlm(TelegramRig.Say("unused")), restarted);
         await after.Transport.HandleAsync(TelegramRig.Press(a[0].Data), default);
-        Assert.Empty(before.Harness.Processes.Started);
+        Assert.Empty(before.Harness.Processes.Terminated);
         await after.Transport.HandleAsync(TelegramRig.Press(b[0].Data), default);
         await after.Transport.HandleAsync(TelegramRig.Press(b[0].Data), default);
 
-        Assert.Single(before.Harness.Processes.Started);
+        Assert.Single(before.Harness.Processes.Terminated);
         Assert.Equal(["Denied", "Approved"], restarted.Scalars("SELECT state FROM pending_approvals ORDER BY created_at"));
     }
 }

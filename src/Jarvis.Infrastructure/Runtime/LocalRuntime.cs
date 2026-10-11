@@ -3,6 +3,7 @@ using Jarvis.Application.OperationWorkflows;
 using Jarvis.Application.Ports;
 using Jarvis.Application.TaskWorkflows;
 using Jarvis.Core.Identity;
+using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Platform;
 using Jarvis.Infrastructure.Windows;
 
@@ -28,6 +29,8 @@ public sealed class LocalRuntime
 
     public required IOperationAttemptResultPort ResultPort { get; init; }
 
+    public required IApplicationCatalog Catalog { get; init; }
+
     public required string DatabasePath { get; init; }
 
     public required string AuditPath { get; init; }
@@ -39,8 +42,9 @@ public sealed class LocalRuntime
             ? configured
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JARVIS");
 
-    public static LocalRuntime Create(string dataDirectory, IProcessOperations? processes = null, int? ownProcessId = null)
+    public static LocalRuntime Create(string dataDirectory, IProcessOperations? processes = null, int? ownProcessId = null, IApplicationCatalog? applications = null)
     {
+        var catalog = applications ?? ApplicationCatalog.Default;
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
         Directory.CreateDirectory(dataDirectory);
         var databasePath = Path.Combine(dataDirectory, "jarvis.db");
@@ -51,7 +55,7 @@ public sealed class LocalRuntime
         var store = new SqliteStateStore(database);
         var journal = new ExecutionJournal(database);
         var ledger = new OwnerApprovalLedger();
-        var invocations = new SqliteInvocationStore(database);
+        var invocations = new SqliteInvocationStore(database, catalog);
         var clock = new SystemClock();
         var ids = new GuidIdentityGenerator();
         var environment = EnvironmentReference.Create("local");
@@ -60,17 +64,18 @@ public sealed class LocalRuntime
         var tasks = new TaskLifecycleService(
             store, clock, ids, new LocalReadinessPort(ledger), new SqliteRequirementQuery(store), new LocalExecutorAssignment(), events, environment);
         var operations = new OperationWorkflowService(store, store, clock, ids, events, environment);
-        var runtime = new LocalCapabilityRuntime(processes ?? new SystemProcessOperations(), journal, ledger, ownProcessId ?? Environment.ProcessId);
+        var runtime = new LocalCapabilityRuntime(processes ?? new SystemProcessOperations(), journal, ledger, ownProcessId ?? Environment.ProcessId, catalog);
         var execution = new ProtectedCapabilityExecutionService(
-            store, store, store, invocations, new JsonlAuditLog(auditPath), new LocalOwnerPolicy(ledger), runtime, clock, ids, events, environment);
+            store, store, store, invocations, new JsonlAuditLog(auditPath), new LocalOwnerPolicy(ledger, catalog), runtime, clock, ids, events, environment);
 
         return new LocalRuntime
         {
             Executor = new ProtectedActionService(
-                tasks, operations, execution, new TaskClosureService(store, store, new JournalAttemptResultPort(journal), clock, ids, events, environment), ledger, invocations, ids),
+                tasks, operations, execution, new TaskClosureService(store, store, new JournalAttemptResultPort(journal), clock, ids, events, environment), ledger, invocations, ids, catalog),
             Store = store,
             Journal = journal,
             Ledger = ledger,
+            Catalog = catalog,
             ResultPort = new JournalAttemptResultPort(journal),
             DatabasePath = databasePath,
             AuditPath = auditPath,

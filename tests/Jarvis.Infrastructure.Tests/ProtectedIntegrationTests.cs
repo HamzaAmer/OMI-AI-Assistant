@@ -60,8 +60,8 @@ internal sealed class Harness : IDisposable
         Directory = existingDirectory ?? System.IO.Directory.CreateTempSubdirectory("jarvis-it-").FullName;
         beforeCreate?.Invoke(Directory);
         Processes = processes ?? new RecordingProcesses();
-        Runtime = LocalRuntime.Create(Directory, Processes, ownProcessId: 999);
-        Registry = WindowsTools.CreateRegistry(new StatusStub(), Runtime.Executor, Processes, 999);
+        Runtime = LocalRuntime.Create(Directory, Processes, ownProcessId: 999, applications: TestApps.Create());
+        Registry = WindowsTools.CreateRegistry(new StatusStub(), Runtime.Executor, Processes, 999, Runtime.Catalog);
     }
 
     public SqliteDatabase Database => new(Runtime.DatabasePath);
@@ -135,11 +135,11 @@ public class ProtectedBrainActionTests
     [Fact]
     public async Task A_denied_approval_means_no_protected_execution_and_no_effect_at_all()
     {
-        using var h = new Harness();
-        var brain = h.Brain(false, ToolCall("open_application", "{\"name\":\"notepad\"}"), Say("ok"));
-        await brain.RespondAsync("open notepad");
+        using var h = new Harness(new RecordingProcesses(new ProcessInfo("notepad", 4242, 1, 1)));
+        var brain = h.Brain(false, ToolCall("terminate_process", "{\"name\":\"notepad\"}"), Say("ok"));
+        await brain.RespondAsync("close notepad");
 
-        Assert.Empty(h.Processes.Started);
+        Assert.Empty(h.Processes.Terminated);
         Assert.Empty(h.AuditLines);
         Assert.Empty(h.EventLines);
         Assert.Empty(h.Scalars("SELECT id FROM tasks"));
@@ -147,14 +147,16 @@ public class ProtectedBrainActionTests
     }
 
     [Fact]
-    public async Task An_approved_open_goes_through_policy_audit_and_the_runtime_and_is_recorded()
+    public async Task An_open_needs_no_tap_but_goes_through_policy_audit_and_the_runtime_and_is_recorded()
     {
         using var h = new Harness();
-        var brain = h.Brain(true, ToolCall("open_application", "{\"name\":\"Notepad\"}"), Say("opened"));
+        var gate = new AutoGate(false);
+        var brain = new BrainService(new ScriptLlm(ToolCall("open_application", "{\"name\":\"Notepad\"}"), Say("opened")), h.Registry, gate);
         var reply = await brain.RespondAsync("open notepad");
 
-        // The effect happened once, through the allowlisted executable only.
-        Assert.Equal([ApplicationAllowlist.Resolve("notepad")!.ExecutablePath], h.Processes.Started);
+        // No approval was asked (and a denying gate would not have mattered); the effect happened once, from the trusted catalog target only.
+        Assert.Equal(0, gate.Asked);
+        Assert.Equal([TestApps.TargetOf("Notepad")], h.Processes.Started);
         Assert.Contains("success", LastTool(brain));
         Assert.Equal("opened", reply.Text);
 
@@ -163,7 +165,7 @@ public class ProtectedBrainActionTests
         Assert.Equal(["intent", "completion"], audit.Select(a => a.GetProperty("record").GetString()!).ToArray());
         Assert.Equal(audit[0].GetProperty("ref").GetString(), audit[1].GetProperty("intent").GetString());
         Assert.Equal(audit[0].GetProperty("attemptId").GetString(), audit[1].GetProperty("attemptId").GetString());
-        Assert.Equal("OpenApplication", audit[0].GetProperty("capability").GetString());
+        Assert.Equal("OpenInstalledApplication", audit[0].GetProperty("capability").GetString());
         Assert.Equal("Executed", audit[1].GetProperty("outcome").GetString());
         Assert.Equal("SUCCESS", audit[1].GetProperty("result").GetString());
 
@@ -176,7 +178,8 @@ public class ProtectedBrainActionTests
         Assert.Single(operation.CompletedAttempts);
         Assert.Null(operation.ActiveAttempt);
         Assert.Equal(["completed"], h.Scalars("SELECT state FROM executions"));
-        Assert.Equal(["OpenApplication"], h.Scalars("SELECT kind FROM invocations"));
+        Assert.Equal(["OpenInstalledApplication"], h.Scalars("SELECT kind FROM invocations"));
+        Assert.Equal([TestApps.IdOf("Notepad")], h.Scalars("SELECT name FROM invocations"));
         Assert.NotEmpty(h.EventLines);
         var changed = h.EventLines.Select(l => JsonDocument.Parse(l).RootElement)
             .Where(e => e.GetProperty("contractType").GetString() == "core.task.state-changed").Select(e => e.GetProperty("payload").GetProperty("To").GetProperty("Name").GetString()).ToArray();
@@ -218,10 +221,10 @@ public class ProtectedBrainActionTests
     }
 
     [Fact]
-    public async Task Unsupported_applications_and_paths_never_reach_the_protected_path()
+    public async Task Unknown_restricted_and_path_or_argument_requests_never_reach_the_protected_path()
     {
         using var h = new Harness();
-        foreach (var name in new[] { "chrome", "C:\\\\Windows\\\\System32\\\\cmd.exe", "notepad && calc" })
+        foreach (var name in new[] { "nosuchapp", "C:\\\\Windows\\\\System32\\\\cmd.exe", "notepad && calc", "spotify --disable-gpu", "powershell", "Windows Terminal", "Admin Tool", "Python" })
         {
             await h.Brain(true, ToolCall("open_application", $"{{\"name\":\"{name}\"}}"), Say("x")).RespondAsync("open it");
         }
@@ -231,21 +234,21 @@ public class ProtectedBrainActionTests
     }
 
     [Fact]
-    public async Task Changed_arguments_are_a_new_approval_and_a_new_logical_operation()
+    public async Task A_different_application_is_a_new_logical_operation_with_its_own_task()
     {
         using var h = new Harness();
         var gate = new AutoGate(true);
         var brain = new BrainService(
-            new ScriptLlm(ToolCall("open_application", "{\"name\":\"notepad\"}"), ToolCall("open_application", "{\"name\":\"calc\"}"), Say("done")),
+            new ScriptLlm(ToolCall("open_application", "{\"name\":\"notepad\"}"), ToolCall("open_application", "{\"name\":\"calculator\"}"), Say("done")),
             h.Registry,
             gate);
         await brain.RespondAsync("open both");
-        Assert.Equal(2, gate.Asked);
+        Assert.Equal(0, gate.Asked);
         Assert.Equal(2, h.Processes.Started.Count);
         Assert.Equal(2, h.Scalars("SELECT operation_id FROM invocations").Count);
         Assert.Equal(2, h.Scalars("SELECT id FROM tasks").Count);
         Assert.Equal(2, h.Scalars("SELECT attempt_id FROM executions").Count);
-        Assert.Equal(["Calculator", "Notepad"], h.Scalars("SELECT name FROM invocations").Order().ToArray());
+        Assert.Equal(new[] { TestApps.IdOf("Calculator"), TestApps.IdOf("Notepad") }.Order().ToArray(), h.Scalars("SELECT name FROM invocations").Order().ToArray());
     }
 
     [Fact]
@@ -333,7 +336,7 @@ public class ProtectedBrainActionTests
             intentRef = JsonDocument.Parse(first.AuditLines[0]).RootElement.GetProperty("ref").GetString()!;
 
             // "Restart": a brand-new runtime over the same data.
-            var reopened = LocalRuntime.Create(directory, new RecordingProcesses(), 999);
+            var reopened = LocalRuntime.Create(directory, new RecordingProcesses(), 999, TestApps.Create());
             var db = new SqliteDatabase(reopened.DatabasePath);
             using var connection = db.Open();
             using var command = connection.CreateCommand();
@@ -394,19 +397,22 @@ public class ProtectedBrainActionTests
     }
 
     [Fact]
-    public async Task A_call_that_never_passed_the_approval_gate_cannot_execute_anything()
+    public async Task A_closing_call_that_never_passed_the_approval_gate_cannot_execute_anything()
     {
-        using var h = new Harness();
-        var unapproved = ((ToolValidation.Valid)h.Registry.Validate(new ToolCall("1", "open_application", "{\"name\":\"notepad\"}"))).Arguments;
+        using var h = new Harness(new RecordingProcesses(new ProcessInfo("notepad", 4242, 1, 1)));
+        var unapproved = ((ToolValidation.Valid)h.Registry.Validate(new ToolCall("1", "terminate_process", "{\"name\":\"notepad\"}"))).Arguments;
         Assert.Null(unapproved.ApprovalFingerprint);
-        var result = await h.Runtime.Executor.ExecuteAsync("open_application", unapproved);
+        var result = await h.Runtime.Executor.ExecuteAsync("terminate_process", unapproved);
         Assert.False(result.Success);
-        Assert.Empty(h.Processes.Started);
+        Assert.Empty(h.Processes.Terminated);
         Assert.Empty(h.AuditLines);
 
-        var forged = await h.Runtime.Executor.ExecuteAsync("terminate_process", unapproved);
-        Assert.False(forged.Success);
-        Assert.Empty(h.Processes.Terminated);
+        // Opening is the low-risk class and needs no approval, but only for a launchable catalog application: a restricted one is refused.
+        var shell = ((ToolValidation.Valid)h.Registry.Validate(new ToolCall("2", "open_application", "{\"name\":\"Windows PowerShell\"}"))).Arguments;
+        var refused = await h.Runtime.Executor.ExecuteAsync("open_application", shell);
+        Assert.False(refused.Success);
+        Assert.Empty(h.Processes.Started);
+        Assert.Empty(h.AuditLines);
     }
 }
 
@@ -433,7 +439,7 @@ public class TaskClosureIntegrationTests
             var store = new SqliteStateStore(database);
             var journal = new ExecutionJournal(database);
             var ledger = new OwnerApprovalLedger();
-            var invocations = new SqliteInvocationStore(database);
+            var invocations = new SqliteInvocationStore(database, TestApps.Catalog);
             var clock = new SystemClock();
             var ids = new GuidIdentityGenerator();
             var environment = EnvironmentReference.Create("local");
@@ -441,12 +447,12 @@ public class TaskClosureIntegrationTests
             var tasks = new TaskLifecycleService(store, clock, ids, new LocalReadinessPort(ledger), new SqliteRequirementQuery(store), new LocalExecutorAssignment(), events, environment);
             var operations = new OperationWorkflowService(store, store, clock, ids, events, environment);
             var execution = new ProtectedCapabilityExecutionService(
-                store, store, store, invocations, new JsonlAuditLog(Path.Combine(directory, "audit.jsonl")), new LocalOwnerPolicy(ledger),
-                new LocalCapabilityRuntime(processes, journal, ledger, 999), clock, ids, events, environment);
+                store, store, store, invocations, new JsonlAuditLog(Path.Combine(directory, "audit.jsonl")), new LocalOwnerPolicy(ledger, TestApps.Catalog),
+                new LocalCapabilityRuntime(processes, journal, ledger, 999, TestApps.Catalog), clock, ids, events, environment);
             var closure = new TaskClosureService(new ConflictingTasks(store), store, new JournalAttemptResultPort(journal), clock, ids, events, environment);
-            var bridge = new ProtectedActionService(tasks, operations, execution, closure, ledger, invocations, ids);
+            var bridge = new ProtectedActionService(tasks, operations, execution, closure, ledger, invocations, ids, TestApps.Catalog);
 
-            var registry = WindowsTools.CreateRegistry(new StatusStub(), bridge, processes, 999);
+            var registry = WindowsTools.CreateRegistry(new StatusStub(), bridge, processes, 999, TestApps.Catalog);
             var brain = new BrainService(
                 new ScriptLlm(new LlmResponse(null, [new ToolCall("c", "open_application", "{\"name\":\"notepad\"}")], null), new LlmResponse("ok", [], null)),
                 registry,
@@ -521,7 +527,7 @@ public class LocalPolicyAndRuntimeTests
     private static CapabilityExecutionRequest RuntimeRequest(CapabilityInvocationReference invocation, EvidenceReference authorization, OperationAttemptId? attempt = null) =>
         new(Task1, Op1, attempt ?? Attempt1, invocation, ActorIdentity.ForAgent(AgentId.Create("jarvis")), PrincipalId.Create("owner-local"), authorization, EvidenceReference.Create("intent"));
 
-    private static LocalCapabilityInvocation Open(string name = "notepad") => LocalCapabilityInvocation.From(LocalCapabilityKind.OpenApplication, name)!;
+    private static LocalCapabilityInvocation Open(string name = "Notepad") => LocalCapabilityInvocation.From(LocalCapabilityKind.OpenInstalledApplication, TestApps.IdOf(name), TestApps.Catalog)!;
 
     private static LocalCapabilityInvocation Terminate(string name) => LocalCapabilityInvocation.From(LocalCapabilityKind.TerminateProcess, name)!;
 
@@ -529,11 +535,11 @@ public class LocalPolicyAndRuntimeTests
     public async Task Policy_allows_only_the_exact_approved_invocation_once()
     {
         var ledger = new OwnerApprovalLedger();
-        var policy = new LocalOwnerPolicy(ledger);
+        var policy = new LocalOwnerPolicy(ledger, TestApps.Catalog);
         Assert.IsType<CapabilityPolicyDecision.Deny>(await policy.DecideAsync(PolicyRequest(Open())));
 
-        ledger.Issue(Task1, Open());
-        Assert.IsType<CapabilityPolicyDecision.Deny>(await policy.DecideAsync(PolicyRequest(Open("calc"))));
+        ledger.IssuePolicyGrant(Task1, Open());
+        Assert.IsType<CapabilityPolicyDecision.Deny>(await policy.DecideAsync(PolicyRequest(Open("Calculator"))));
         Assert.IsType<CapabilityPolicyDecision.Deny>(await policy.DecideAsync(PolicyRequest(Terminate("notepad"))));
         Assert.IsType<CapabilityPolicyDecision.Deny>(await policy.DecideAsync(PolicyRequest(Open(), TaskId.Create("other-task"))));
         Assert.IsType<CapabilityPolicyDecision.Allow>(await policy.DecideAsync(PolicyRequest(Open())));
@@ -544,8 +550,8 @@ public class LocalPolicyAndRuntimeTests
     public async Task Policy_denies_an_unregistered_capability_even_with_an_approval_on_file()
     {
         var ledger = new OwnerApprovalLedger();
-        ledger.Issue(Task1, Open());
-        Assert.IsType<CapabilityPolicyDecision.Deny>(await new LocalOwnerPolicy(ledger).DecideAsync(PolicyRequest(new ForeignInvocation())));
+        ledger.IssuePolicyGrant(Task1, Open());
+        Assert.IsType<CapabilityPolicyDecision.Deny>(await new LocalOwnerPolicy(ledger, TestApps.Catalog).DecideAsync(PolicyRequest(new ForeignInvocation())));
     }
 
     [Fact]
@@ -553,7 +559,8 @@ public class LocalPolicyAndRuntimeTests
     {
         Assert.Equal(typeof(CapabilityPolicyRequest), typeof(LocalOwnerPolicy).GetMethod("DecideAsync")!.GetParameters()[0].ParameterType);
         Assert.DoesNotContain(typeof(LocalCapabilityInvocation).GetProperties(), p => p.Name is "Path" or "Command" or "Pid" or "Arguments");
-        Assert.Null(LocalCapabilityInvocation.From(LocalCapabilityKind.OpenApplication, "C:\\Windows\\System32\\cmd.exe"));
+        Assert.Null(LocalCapabilityInvocation.From(LocalCapabilityKind.OpenInstalledApplication, "C:\\Windows\\System32\\cmd.exe", TestApps.Catalog));
+        Assert.Null(LocalCapabilityInvocation.From(LocalCapabilityKind.OpenInstalledApplication, "app-000000000000", TestApps.Catalog));
         Assert.Null(LocalCapabilityInvocation.From(LocalCapabilityKind.TerminateProcess, "1234"));
         Assert.Null(LocalCapabilityInvocation.From((LocalCapabilityKind)99, "notepad"));
     }
@@ -561,9 +568,9 @@ public class LocalPolicyAndRuntimeTests
     [Fact]
     public void The_same_intent_is_the_same_invocation_and_different_intent_is_not()
     {
-        Assert.Equal(Open("Notepad"), Open("notepad.exe"));
-        Assert.NotEqual(Open("notepad"), Open("calc"));
-        Assert.NotEqual<LocalCapabilityInvocation>(Open("notepad"), Terminate("notepad"));
+        Assert.Equal(Open("Notepad"), Open("notepad"));
+        Assert.NotEqual(Open("Notepad"), Open("Calculator"));
+        Assert.NotEqual<LocalCapabilityInvocation>(Open("Notepad"), Terminate("notepad"));
     }
 
     private sealed class RuntimeRig : IDisposable
@@ -578,12 +585,20 @@ public class LocalPolicyAndRuntimeTests
         {
             Processes = processes;
             Journal = new ExecutionJournal(new SqliteDatabase(Path.Combine(Directory, "j.db")));
-            Runtime = new LocalCapabilityRuntime(processes, Journal, Ledger, ownPid);
+            Runtime = new LocalCapabilityRuntime(processes, Journal, Ledger, ownPid, TestApps.Catalog);
         }
 
         public EvidenceReference Authorize(LocalCapabilityInvocation invocation)
         {
-            Ledger.Issue(Task1, invocation);
+            if (invocation.Kind.IsLowRisk())
+            {
+                Ledger.IssuePolicyGrant(Task1, invocation);
+            }
+            else
+            {
+                Ledger.Issue(Task1, invocation);
+            }
+
             return Ledger.TryAuthorize(Task1, invocation)!;
         }
 
@@ -600,14 +615,14 @@ public class LocalPolicyAndRuntimeTests
     }
 
     [Fact]
-    public async Task The_runtime_executes_open_through_the_allowlist_and_records_the_outcome()
+    public async Task The_runtime_executes_open_from_the_trusted_catalog_target_and_records_the_outcome()
     {
         using var rig = new RuntimeRig(new RecordingProcesses());
         var invocation = Open();
         var result = await rig.Runtime.ExecuteAsync(RuntimeRequest(invocation, rig.Authorize(invocation)));
         var outcome = Assert.IsType<CapabilityExecutionResult.Outcome>(result);
         Assert.True(outcome.Result.IsSuccess);
-        Assert.Equal([ApplicationAllowlist.Resolve("notepad")!.ExecutablePath], rig.Processes.Started);
+        Assert.Equal([TestApps.TargetOf("Notepad")], rig.Processes.Started);
         Assert.Equal(ExecutionJournal.Completed, rig.Journal.Find(Attempt1)!.State);
     }
 
@@ -650,8 +665,8 @@ public class LocalPolicyAndRuntimeTests
         // An authorization issued for a different invocation does not carry over.
         using (var rig = new RuntimeRig(new RecordingProcesses()))
         {
-            var authorization = rig.Authorize(Open("calc"));
-            var outcome = Assert.IsType<CapabilityExecutionResult.Outcome>(await rig.Runtime.ExecuteAsync(RuntimeRequest(Open("notepad"), authorization)));
+            var authorization = rig.Authorize(Open("Calculator"));
+            var outcome = Assert.IsType<CapabilityExecutionResult.Outcome>(await rig.Runtime.ExecuteAsync(RuntimeRequest(Open("Notepad"), authorization)));
             Assert.Same(FailureClass.PolicyFailure, outcome.Result.Classification);
             Assert.Empty(rig.Processes.Started);
         }
@@ -861,14 +876,14 @@ public class SqliteStateStoreTests
     public async Task The_invocation_binding_is_insert_only_and_survives_reopening()
     {
         using var db = new Db();
-        var invocations = new SqliteInvocationStore(db.Database);
+        var invocations = new SqliteInvocationStore(db.Database, TestApps.Catalog);
         Assert.IsType<CapabilityIntentResult.NotConfigured>(await invocations.ResolveAsync(Task1, Op1));
-        Assert.True(invocations.Bind(Op1, LocalCapabilityInvocation.From(LocalCapabilityKind.OpenApplication, "notepad")!));
+        Assert.True(invocations.Bind(Op1, LocalCapabilityInvocation.From(LocalCapabilityKind.OpenInstalledApplication, TestApps.IdOf("Notepad"), TestApps.Catalog)!));
         Assert.False(invocations.Bind(Op1, LocalCapabilityInvocation.From(LocalCapabilityKind.TerminateProcess, "notepad")!));
 
-        var reopened = new SqliteInvocationStore(db.Database);
+        var reopened = new SqliteInvocationStore(db.Database, TestApps.Catalog);
         var resolved = Assert.IsType<CapabilityIntentResult.Resolved>(await reopened.ResolveAsync(Task1, Op1));
-        Assert.Equal(LocalCapabilityInvocation.From(LocalCapabilityKind.OpenApplication, "notepad"), resolved.Invocation);
+        Assert.Equal(LocalCapabilityInvocation.From(LocalCapabilityKind.OpenInstalledApplication, TestApps.IdOf("Notepad"), TestApps.Catalog), resolved.Invocation);
     }
 
     [Fact]
@@ -906,7 +921,7 @@ public class RealProcessEndToEndTests
         try
         {
             var runtime = LocalRuntime.Create(data);
-            var registry = WindowsTools.CreateRegistry(new StatusStub(), runtime.Executor);
+            var registry = WindowsTools.CreateRegistry(new StatusStub(), runtime.Executor, null, null, runtime.Catalog);
             var brain = new BrainService(
                 new ScriptLlm(new LlmResponse(null, [new ToolCall("c", "terminate_process", JsonSerializer.Serialize(new { name = unique }))], null), new LlmResponse("closed", [], null)),
                 registry,

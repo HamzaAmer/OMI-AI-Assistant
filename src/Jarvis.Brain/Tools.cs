@@ -14,6 +14,12 @@ public enum ToolSafety
 
     /// <summary>Changes the machine in a reversible way. Needs explicit owner approval for each call.</summary>
     ReversibleAction,
+
+    /// <summary>
+    /// A low-risk device action (for example opening an installed ordinary application). It runs without an approval tap but its tool
+    /// still hands the call to the protected execution path, which applies policy, audit and the runtime. The registry fixes this class.
+    /// </summary>
+    LowRiskAction,
 }
 
 public enum ToolParameterKind
@@ -216,7 +222,7 @@ public sealed class ToolRegistry
     /// </summary>
     public ToolValidation.Valid? RestoreApproved(string toolName, string canonicalArguments, string approvedFingerprint)
     {
-        if (Validate(new ToolCall("restored", toolName, canonicalArguments)) is not ToolValidation.Valid valid || valid.Tool.Safety == ToolSafety.ReadOnlySafe)
+        if (Validate(new ToolCall("restored", toolName, canonicalArguments)) is not ToolValidation.Valid valid || valid.Tool.Safety != ToolSafety.ReversibleAction)
         {
             return null;
         }

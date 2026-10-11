@@ -279,7 +279,7 @@ public class GeminiClientTests
             ? "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"is_process_running\",\"args\":{\"name\":\"notepad\"}}}]}}]}"
             : "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Notepad is not running\"}]}}]}"));
         var executor = new FakeExecutor();
-        var registry = WindowsTools.CreateRegistry(new StatusStub(), executor, new RecordingProcesses(), 999);
+        var registry = WindowsTools.CreateRegistry(new StatusStub(), executor, new RecordingProcesses(), 999, TestApps.Catalog);
         var brain = new BrainService(Client(handler), registry, new AutoGate(false));
 
         var reply = await brain.RespondAsync("هل Notepad شغال؟");
@@ -299,7 +299,7 @@ public class GeminiClientTests
         var handler = new FakeHandler((_, _) => fail
             ? Json(HttpStatusCode.TooManyRequests, "{}")
             : Json(HttpStatusCode.OK, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"back\"}]}}]}"));
-        var brain = new BrainService(Client(handler), WindowsTools.CreateRegistry(new StatusStub(), new FakeExecutor(), new RecordingProcesses(), 999), new AutoGate(false));
+        var brain = new BrainService(Client(handler), WindowsTools.CreateRegistry(new StatusStub(), new FakeExecutor(), new RecordingProcesses(), 999, TestApps.Catalog), new AutoGate(false));
 
         var failed = await brain.RespondAsync("hi");
         Assert.True(failed.Failed);

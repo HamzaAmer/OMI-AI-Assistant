@@ -2,20 +2,26 @@ using Jarvis.Application.Ports;
 using Jarvis.Core.Failure;
 using Jarvis.Core.Identity;
 using Jarvis.Core.Lifecycle;
+using Jarvis.Infrastructure.Apps;
 using Microsoft.Data.Sqlite;
 
 namespace Jarvis.Infrastructure.Runtime;
 
 /// <summary>
-/// What the owner approved, per Task: the exact capability invocation, usable for ONE protected try. It is the local-owner source of
-/// authority: an approval is created only by the product bridge after the Brain's approval gate said yes to that exact call, is
-/// consumed when Policy allows it, and is checked again by the Capability Runtime. A model can neither create nor reuse one.
+/// What authorizes a protected capability, per Task: the exact invocation, usable for ONE protected try. Two kinds exist and they are
+/// never mixed up. An OWNER APPROVAL is created only by the product bridge after the approval gate said yes to that exact call, and is
+/// the only way to authorize a capability that needs the owner (closing an application). A POLICY GRANT is the standing local rule
+/// for the low-risk class (opening an ordinary catalog application): it carries a different evidence label and can never be used for
+/// a capability that needs the owner. Either is consumed when Policy allows it and is checked again by the Capability Runtime. A model
+/// can neither create nor reuse one.
 /// </summary>
 public sealed class OwnerApprovalLedger
 {
-    private sealed class Ticket(string id, LocalCapabilityInvocation invocation)
+    private sealed class Ticket(string id, LocalCapabilityInvocation invocation, bool standing)
     {
         public string Id { get; } = id;
+
+        public bool Standing { get; } = standing;
 
         public LocalCapabilityInvocation Invocation { get; } = invocation;
 
@@ -30,8 +36,28 @@ public sealed class OwnerApprovalLedger
     {
         lock (_gate)
         {
-            var ticket = new Ticket(Guid.CreateVersion7().ToString("N"), invocation);
+            if (invocation.Kind.IsLowRisk())
+            {
+                throw new InvalidOperationException("A low-risk capability is authorized by policy, not by an owner approval.");
+            }
+
+            var ticket = new Ticket(Guid.CreateVersion7().ToString("N"), invocation, standing: false);
             return _byTask.TryAdd(taskId.Value, ticket) ? ticket.Id : throw new InvalidOperationException("This Task already has an owner approval.");
+        }
+    }
+
+    /// <summary>Records the standing policy grant for one low-risk invocation of one Task. Refused for any capability that needs the owner.</summary>
+    public string IssuePolicyGrant(TaskId taskId, LocalCapabilityInvocation invocation)
+    {
+        lock (_gate)
+        {
+            if (!invocation.Kind.IsLowRisk())
+            {
+                throw new InvalidOperationException("Only a low-risk capability can be authorized by a policy grant.");
+            }
+
+            var ticket = new Ticket(Guid.CreateVersion7().ToString("N"), invocation, standing: true);
+            return _byTask.TryAdd(taskId.Value, ticket) ? ticket.Id : throw new InvalidOperationException("This Task already has an authorization.");
         }
     }
 
@@ -40,7 +66,7 @@ public sealed class OwnerApprovalLedger
         lock (_gate)
         {
             return _byTask.TryGetValue(taskId.Value, out var ticket) && !ticket.Authorized
-                ? EvidenceReference.Create($"owner-approval:{ticket.Id}")
+                ? EvidenceReference.Create($"{(ticket.Standing ? "policy-grant" : "owner-approval")}:{ticket.Id}")
                 : null;
         }
     }
@@ -50,13 +76,14 @@ public sealed class OwnerApprovalLedger
     {
         lock (_gate)
         {
-            if (!_byTask.TryGetValue(taskId.Value, out var ticket) || ticket.Authorized || !ticket.Invocation.Equals(invocation))
+            if (!_byTask.TryGetValue(taskId.Value, out var ticket) || ticket.Authorized || !ticket.Invocation.Equals(invocation)
+                || ticket.Standing != invocation.Kind.IsLowRisk())
             {
                 return null;
             }
 
             ticket.Authorized = true;
-            return EvidenceReference.Create($"owner-authorization:{ticket.Id}");
+            return EvidenceReference.Create($"{(ticket.Standing ? "policy-authorization" : "owner-authorization")}:{ticket.Id}");
         }
     }
 
@@ -68,29 +95,40 @@ public sealed class OwnerApprovalLedger
             return _byTask.TryGetValue(taskId.Value, out var ticket)
                    && ticket.Authorized
                    && ticket.Invocation.Equals(invocation)
-                   && authorization.Value == $"owner-authorization:{ticket.Id}";
+                   && ticket.Standing == invocation.Kind.IsLowRisk()
+                   && authorization.Value == $"{(ticket.Standing ? "policy-authorization" : "owner-authorization")}:{ticket.Id}";
         }
     }
 }
 
 /// <summary>
-/// The v0.1 local-owner policy (PDP): a protected capability is allowed only if it is one of the two known capabilities and it is the
-/// exact invocation the owner approved for this Task, once. Everything else is denied. No wildcard authority, no model input.
+/// The local product policy (PDP). A protected capability is allowed only if it is one of the two known capabilities and it is the exact
+/// invocation authorized for this Task, once: opening an ordinary catalog application by the standing low-risk policy grant (and only
+/// if the catalog still says the application is launchable and not restricted), closing an application only by the owner's approval.
+/// Everything else is denied. No wildcard authority, no model input.
 /// </summary>
-public sealed class LocalOwnerPolicy(OwnerApprovalLedger ledger) : ICapabilityPolicyDecisionPort
+public sealed class LocalOwnerPolicy(OwnerApprovalLedger ledger, IApplicationCatalog catalog) : ICapabilityPolicyDecisionPort
 {
     public Task<CapabilityPolicyDecision> DecideAsync(CapabilityPolicyRequest request, CancellationToken cancellationToken = default)
     {
         CapabilityPolicyDecision decision = request.Invocation is LocalCapabilityInvocation invocation
                                             && Enum.IsDefined(invocation.Kind)
+                                            && ClassificationAllows(invocation)
                                             && ledger.TryAuthorize(request.TaskId, invocation) is { } authorization
             ? new CapabilityPolicyDecision.Allow(authorization)
             : new CapabilityPolicyDecision.Deny();
         return Task.FromResult(decision);
     }
+
+    private bool ClassificationAllows(LocalCapabilityInvocation invocation) => invocation.Kind switch
+    {
+        LocalCapabilityKind.OpenInstalledApplication => catalog.ById(invocation.Name) is { Restricted: false },
+        LocalCapabilityKind.TerminateProcess => true,
+        _ => false,
+    };
 }
 
-/// <summary>A Task created for an owner-approved action is ready exactly when the owner's approval exists. The approval is the cause.</summary>
+/// <summary>A Task created for an authorized action is ready exactly when its authorization (owner approval or policy grant) exists. That is the cause.</summary>
 public sealed class LocalReadinessPort(OwnerApprovalLedger ledger) : ITaskReadinessDecisionPort
 {
     public Task<ReadinessDecision> DecideReadinessAsync(TaskSnapshot task, CancellationToken cancellationToken = default) =>
@@ -130,7 +168,7 @@ public sealed class SqliteRequirementQuery(SqliteStateStore store) : IOperationR
 /// Binds each Operation to its immutable capability invocation (insert-only, durable) and resolves it later. The same OperationId
 /// always resolves to the same invocation; a different intent needs a new Operation.
 /// </summary>
-public sealed class SqliteInvocationStore(SqliteDatabase database) : IOperationCapabilityIntentPort
+public sealed class SqliteInvocationStore(SqliteDatabase database, IApplicationCatalog catalog) : IOperationCapabilityIntentPort
 {
     public bool Bind(OperationId operationId, LocalCapabilityInvocation invocation)
     {
@@ -158,7 +196,7 @@ public sealed class SqliteInvocationStore(SqliteDatabase database) : IOperationC
             }
 
             var invocation = Enum.TryParse<LocalCapabilityKind>(reader.GetString(0), out var kind)
-                ? LocalCapabilityInvocation.From(kind, reader.GetString(1))
+                ? LocalCapabilityInvocation.From(kind, reader.GetString(1), catalog)
                 : null;
             return Task.FromResult<CapabilityIntentResult>(invocation is null
                 ? new CapabilityIntentResult.Unavailable()

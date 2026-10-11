@@ -314,7 +314,7 @@ public class BrainTests
     [Fact]
     public void The_registry_owns_safety_and_has_no_destructive_class()
     {
-        Assert.Equal(["ReadOnlySafe", "ReversibleAction"], Enum.GetNames<ToolSafety>().Order().ToArray());
+        Assert.Equal(["LowRiskAction", "ReadOnlySafe", "ReversibleAction"], Enum.GetNames<ToolSafety>().Order().ToArray());
         var registry = Registry(new Counters());
         Assert.Equal(ToolSafety.ReversibleAction, registry.Tools.Single(t => t.Name == "act_tool").Safety);
         Assert.Throws<ArgumentException>(() => new ToolRegistry([registry.Tools.First(), registry.Tools.First()]));
