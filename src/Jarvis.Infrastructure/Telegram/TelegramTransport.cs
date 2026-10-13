@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Jarvis.Brain;
+using Jarvis.Infrastructure.Computer;
 
 namespace Jarvis.Infrastructure.Telegram;
 
@@ -21,7 +22,8 @@ public sealed class TelegramTransport(
     ToolRegistry registry,
     TimeProvider time,
     TextWriter log,
-    CommandScheduler? scheduler = null)
+    CommandScheduler? scheduler = null,
+    ComputerControl? computer = null)
 {
     private readonly CommandScheduler _scheduler = scheduler ?? new CommandScheduler();
 
@@ -129,7 +131,13 @@ public sealed class TelegramTransport(
             return;
         }
 
-        // Voice, photos, files, stickers and the like have no text and are ignored.
+        // A file the owner sends goes to the controlled inbox. Voice, stickers and the like have no text and are ignored.
+        if (message.File is { } attachment)
+        {
+            await ReceiveFileAsync(attachment, cancellationToken);
+            return;
+        }
+
         var text = message.Text?.Trim();
         if (string.IsNullOrEmpty(text))
         {
@@ -147,6 +155,59 @@ public sealed class TelegramTransport(
         using var link = cancellationToken.Register(command.Cancel);
         await command.Completion;
         cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// Stores a file the owner sent in the JARVIS inbox under a safe name. It is never opened or run; later moves and opens go through the
+    /// normal computer-control policy like any other file.
+    /// </summary>
+    private async Task ReceiveFileAsync(TelegramFile file, CancellationToken cancellationToken)
+    {
+        if (computer is null)
+        {
+            await api.SendTextAsync(ownerUserId, "ما أقدر أحفظ الملفات هنا.", null, cancellationToken);
+            return;
+        }
+
+        if (file.Size > InboxNames.MaxDownloadBytes)
+        {
+            await api.SendTextAsync(ownerUserId, "الملف كبير جداً. حد Telegram لتنزيل البوتات 20 ميغابايت.", null, cancellationToken);
+            return;
+        }
+
+        var directory = computer.Environment.InboxDirectory;
+        string destination = string.Empty;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            destination = FileOperations.UniqueName(directory, InboxNames.Safe(file.FileName));
+            await api.DownloadFileAsync(file.FileId, destination, cancellationToken);
+            await api.SendTextAsync(
+                ownerUserId,
+                $"حفظت الملف «{Path.GetFileName(destination)}» في المجلد:\n{directory}\nما فتحته ولن أشغّله تلقائياً. قل لي أنقله أو أفتحه.",
+                null,
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            try
+            {
+                if (destination.Length > 0 && File.Exists(destination))
+                {
+                    File.Delete(destination);
+                }
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+            {
+                // A partial download that cannot be removed now stays in the inbox.
+            }
+
+            await api.SendTextAsync(ownerUserId, "ما قدرتش أحفظ الملف.", null, cancellationToken);
+        }
     }
 
     private async Task RunCommandAsync(string text, CancellationToken cancellationToken)
@@ -282,6 +343,12 @@ public sealed class TelegramTransport(
                 Windows.WindowsTools.CloseApplication => $"✅ Approved — {name} closed.",
                 Windows.WindowsTools.SetUiText => "✅ Approved — typed.",
                 Windows.WindowsTools.InvokeUiElement => "✅ Approved — done.",
+                Computer.ComputerToolNames.Delete => "✅ Approved — done. It is in the Recycle Bin (or deleted, if you asked for permanent).",
+                Computer.ComputerToolNames.EmptyRecycleBin => "✅ Approved — the Recycle Bin is empty.",
+                Computer.ComputerToolNames.RestoreRecycled => "✅ Approved — restored.",
+                Computer.ComputerToolNames.WriteText => "✅ Approved — the file was updated.",
+                Computer.ComputerToolNames.Copy or Computer.ComputerToolNames.Move => "✅ Approved — done.",
+                Computer.ComputerToolNames.ArchiveExtract => "✅ Approved — extracted.",
                 Windows.WindowsTools.ScrollUi => "✅ Approved — scrolled.",
                 Windows.WindowsTools.SetUiRange => "✅ Approved — adjusted.",
                 _ => "✅ Approved — done.",

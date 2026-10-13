@@ -3,6 +3,7 @@ using Jarvis.Application.Ports;
 using Jarvis.Core.Failure;
 using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
+using Jarvis.Infrastructure.Computer;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Windows;
@@ -26,11 +27,13 @@ public sealed class LocalCapabilityRuntime(
     int ownProcessId,
     IApplicationCatalog catalog,
     DesktopControl? desktopControl = null,
-    ISystemBackend? systemBackend = null) : ICapabilityRuntimePort
+    ISystemBackend? systemBackend = null,
+    ComputerControl? computerControl = null) : ICapabilityRuntimePort
 {
     private readonly ISystemBackend _system = systemBackend ?? WindowsSystemBackend.Default;
     private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
-    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default);
+    private readonly ComputerControl _computer = computerControl ?? ComputerControl.Default;
+    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default, computerControl);
 
     public Task<CapabilityExecutionResult> ExecuteAsync(CapabilityExecutionRequest request, CancellationToken cancellationToken = default)
     {
@@ -46,7 +49,7 @@ public sealed class LocalCapabilityRuntime(
             return Task.FromResult(Replay(request.AttemptId, journal.Find(request.AttemptId)!));
         }
 
-        var (result, evidence) = Perform(request);
+        var (result, evidence) = Perform(request, cancellationToken);
         journal.Complete(request.AttemptId, result, evidence);
         return Task.FromResult<CapabilityExecutionResult>(new CapabilityExecutionResult.Outcome(result, evidence));
     }
@@ -58,7 +61,7 @@ public sealed class LocalCapabilityRuntime(
                 ExecutionResult.Classified(FailureClass.UnknownOutcome, externalEffect: ExternalEffectStatus.Create("unconfirmed")),
                 EvidenceReference.Create($"execution-journal:started-without-result:{attemptId.Value}"));
 
-    private (ExecutionResult Result, EvidenceReference Evidence) Perform(CapabilityExecutionRequest request)
+    private (ExecutionResult Result, EvidenceReference Evidence) Perform(CapabilityExecutionRequest request, CancellationToken cancellationToken)
     {
         var evidence = EvidenceReference.Create($"execution-journal:{request.AttemptId.Value}");
         if (request.Invocation is not LocalCapabilityInvocation invocation || !Enum.IsDefined(invocation.Kind))
@@ -108,6 +111,10 @@ public sealed class LocalCapabilityRuntime(
                 return (Window(_desktop.Operate(invocation.ElementPart, UiOperation.SetRange, invocation.TextPart), "ui-range-set"), evidence);
             case LocalCapabilityKind.SystemControl:
                 return SystemAction.TryParse(invocation.Name) is { } system ? (RunSystem(system), evidence) : (Refused(), evidence);
+            case LocalCapabilityKind.ComputerControl:
+                return ComputerAction.TryParse(invocation.Name) is { } computerAction
+                    ? (RunComputer(computerAction, request.OperationId.Value, cancellationToken), evidence)
+                    : (Refused(), evidence);
             default:
                 return (Refused(), evidence);
         }
@@ -145,6 +152,36 @@ public sealed class LocalCapabilityRuntime(
         return result == SystemResult.Done
             ? ExecutionResult.Success(externalEffect: ExternalEffectStatus.Create("system-changed"))
             : ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("no-effect"));
+    }
+
+    /// <summary>
+    /// Runs one typed computer action and maps exactly what happened. The detail (counts, a partial result, a plain reason) is handed to
+    /// the bridge by operation id; the Application only sees the class: done, nothing changed, or unknown.
+    /// </summary>
+    private ExecutionResult RunComputer(ComputerAction action, string operationId, CancellationToken cancellationToken)
+    {
+        ComputerOutcome outcome;
+        try
+        {
+            var context = new ComputerExecutionContext(catalog, id => ComputerControl.HandleOf(_desktop, id), _computer.Delivery);
+            outcome = _computer.Operations.Execute(action, context, cancellationToken);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            // Something unexpected happened after the effect may have begun: it is reported as unknown, never as a plain failure.
+            _computer.Results.Put(operationId, new ComputerOutcome(ComputerStatus.Unknown, "قد تكون العملية نُفّذت جزئياً أو كلياً؛ لم أستطع التأكد."));
+            return ExecutionResult.Classified(FailureClass.UnknownOutcome, externalEffect: ExternalEffectStatus.Create("unconfirmed"));
+        }
+
+        _computer.Results.Put(operationId, outcome);
+        return outcome.Status switch
+        {
+            ComputerStatus.Done => ExecutionResult.Success(externalEffect: ExternalEffectStatus.Create("computer-changed")),
+            ComputerStatus.Unknown => ExecutionResult.Classified(FailureClass.UnknownOutcome, externalEffect: ExternalEffectStatus.Create("unconfirmed")),
+            ComputerStatus.Partial => ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("partial")),
+            ComputerStatus.Refused => Refused(),
+            _ => ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("no-effect")),
+        };
     }
 
     /// <summary>Maps what the desktop did to the Application's execution result. Every outcome here is a known one: nothing is guessed.</summary>

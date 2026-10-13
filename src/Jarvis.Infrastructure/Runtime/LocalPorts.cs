@@ -119,9 +119,10 @@ public sealed class OwnerApprovalLedger
 /// if the catalog still says the application is launchable and not restricted), closing an application only by the owner's approval.
 /// Everything else is denied. No wildcard authority, no model input.
 /// </summary>
-public sealed class LocalOwnerPolicy(OwnerApprovalLedger ledger, IApplicationCatalog catalog, DesktopControl? desktop = null) : ICapabilityPolicyDecisionPort
+public sealed class LocalOwnerPolicy(
+    OwnerApprovalLedger ledger, IApplicationCatalog catalog, DesktopControl? desktop = null, Computer.ComputerControl? computer = null) : ICapabilityPolicyDecisionPort
 {
-    private readonly ActionClassifier _classifier = new(catalog, desktop ?? DesktopControl.Default);
+    private readonly ActionClassifier _classifier = new(catalog, desktop ?? DesktopControl.Default, computer);
 
     public Task<CapabilityPolicyDecision> DecideAsync(CapabilityPolicyRequest request, CancellationToken cancellationToken = default)
     {

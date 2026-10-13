@@ -784,7 +784,7 @@ public class TokenBudgetTests
             File.WriteAllText(report, $"prompt={prompt} chars, tools={h.Registry.Tools.Count} definitions={tools} chars");
         }
 
-        Assert.True(prompt < 2_400, $"system prompt is {prompt} characters");
-        Assert.True(tools < 9_000, $"tool definitions are {tools} characters");
+        Assert.True(prompt < 3_000, $"system prompt is {prompt} characters");
+        Assert.True(tools < 13_500, $"tool definitions are {tools} characters");
     }
 }

@@ -1,6 +1,6 @@
 # JARVIS
 
-**Current milestone: JARVIS DEVICE/SYSTEM CONTROL v1 — Windows system controls (on top of Application Control)** (on top of JARVIS v0.1, which is alive end to end)
+**Current milestone: JARVIS COMPUTER CONTROL — practical Windows computer control on this machine** (on top of JARVIS v0.1, which is alive end to end)
 
 **Status.** Working: dynamic installed-app discovery; open and status; window discovery and control (focus, minimize, maximize, restore); approval-gated graceful close and force terminate; UI Automation inspection and actions; safe text entry; scroll; bounded RangeValue sliders; dialog detection; concurrent commands with independent pending approvals and resource-aware scheduling, in Telegram and local chat; resilient model failover (Groq → Gemini → OpenRouter) that never replays a side effect. Safety: every side effect goes through Policy, a durable Audit Intent and the Capability Runtime; no arbitrary shell, no unrestricted keyboard or mouse injection, no UAC or security automation; restricted system and security surfaces stay protected. Limits: UI compatibility varies by application. System-level controls (master volume, brightness, power, connectivity, clipboard) are the separate Device/System Control v1 below. This is not full Windows or device control.
 
@@ -16,6 +16,24 @@ Application control:
 - **Name-based targeting:** `invoke_ui_element` / `set_ui_text` accept `target` + `name` (exact normalized name first, then a bounded contains match); several matches return a shortlist and nothing is done. Reads are cached for 3 s and batched (UIA CacheRequest) and capped at 6 s per window on a dedicated thread. Abandoned reads are bounded: a window whose read is still running or timed out is not read again for a cool-down, and at most three abandoned reads exist at once, so a slow app (for example VLC/Qt) fails fast instead of piling up work. Tool descriptions and the system prompt are kept compact (about 1.8k and 6.3k characters).
 - **Local and Telegram behave the same.** UI Automation compatibility varies by application: some apps expose full controls, some partial, some only the window. This is not universal control of every app.
 - **Tools:** read-only `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives`, `find_applications`, `list_installed_applications`, `is_application_running`, `list_open_applications`, `list_application_windows`, `get_active_window`, `get_window_info`, `inspect_window_ui`, `find_ui_element`; low-risk `open_application`, `focus_window`, `minimize_window`, `maximize_window`, `restore_window`; classified by control `invoke_ui_element`, `set_ui_text`, `scroll_ui`, `set_ui_range`; owner-approved `close_application`, `terminate_process`.
+
+## JARVIS Computer Control
+
+One product capability, made of internal modules that share one protected path (Brain → typed action → deterministic risk → Policy → durable Audit Intent → Runtime/PEP → completion → Task closure), one scheduler and one Telegram/local experience:
+
+- **Applications, windows and UI:** discovery, open, focus/arrange, graceful approved close, UI Automation (see Application control below).
+- **Windows system controls:** volume, brightness, battery, Wi-Fi/Bluetooth, clipboard, notifications, lock and approval-gated power actions (see Device/System Control below).
+- **Files and folders:** list, details, bounded search (by name, extension, recency, size), bounded text reading, create folder, create/append text, copy, move, rename. Owner folders resolve by natural names (Desktop, Downloads, Documents, Pictures, سطح المكتب, التنزيلات...); several matches are never guessed, and a result is referred to by its opaque id ("the second one").
+- **Delete and Recycle Bin:** delete always asks and goes to the Recycle Bin; permanent deletion needs the explicit word and its own approval; JARVIS restores its own recent delete without asking; emptying the bin always asks. The approval shows the exact items, count and size, and is bound to that exact set: if the files changed after the prompt it is refused and the owner is asked again.
+- **Search and storage:** largest files and folders under a root, drive free space, a bounded and link-safe scan that says when it is partial. Read-only: nothing is cleaned automatically.
+- **Archives:** ZIP create, inspect and extract with Zip Slip, size and compression-ratio protection; nothing is overwritten unless approved.
+- **Screenshots:** the screen or one window, only when explicitly asked; sent back to the owner on Telegram and the temporary copy removed; audit has metadata only.
+- **Process visibility:** top CPU and memory consumers by name (read-only). Closing applications reuses the Application Control path; there is no PID-based kill.
+- **Files over Telegram:** `send_file` sends one named file to the owner on explicit request (never folders, credentials or keys); files the owner sends are stored in a controlled inbox and never opened or run automatically.
+- **Concurrency:** changes take turns per path (a rename waits for a copy that reads the same file), independent paths and system controls run side by side, large operations report progress when asked ("نسخ 62% — 8.1 GB من 13 GB"), and a pending approval never blocks other commands.
+- **Safety by code:** protected places (Windows, Program Files, ProgramData, application data, other users, JARVIS's own data, the owner folders themselves) are listed at most and never changed; credential, key and browser-secret files are never read or sent; links and junctions are never followed; programs and scripts (.exe, .bat, .ps1, .msi ...) can be listed, copied, moved and archived but are never run or opened; there is no shell, PowerShell or command-line tool.
+
+Remaining boundaries: voice is paused (parked on its own branch); browser and web automation, downloading from the internet, administrator elevation and security management (services, registry, firewall, Windows Update, accounts, BitLocker), running programs and scripts, and credential access are not implemented and are not part of this capability.
 
 **JARVIS Device/System Control v1** (typed, validated system capabilities; no shell, PowerShell, WMI queries from the model, registry or raw Win32 for the model):
 - **Working:** master volume read, set (0-100), relative change and mute/unmute with the real resulting value reported; screen brightness read, set and relative change where the device exposes it (otherwise a clean "not supported"); battery, charging, AC and remaining time; Wi-Fi state and network name, Bluetooth state, Ethernet and internet summary (never passwords, MACs or adapter internals); Wi-Fi on and Bluetooth on; clipboard text read (only when the owner asks, text only, capped, never logged), set (text is only copied, never run) and clear; a short local notification; lock the PC.
@@ -65,7 +83,7 @@ Local approvals (`chat`) remain non-persistent and one-shot.
 
 Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\JARVIS` (override with `JARVIS_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
 
-Current product milestone: JARVIS DEVICE/SYSTEM CONTROL v1 (application, window, UI and Windows system control in place; more device capabilities later).
+Current product milestone: JARVIS COMPUTER CONTROL (applications, windows, UI, Windows system controls, files, archives, Recycle Bin, storage, screenshots and file delivery in place).
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 

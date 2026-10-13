@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Jarvis.Brain;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Computer;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Runtime;
@@ -57,7 +58,8 @@ public static class WindowsTools
         int? ownProcessId = null,
         IApplicationCatalog? applications = null,
         DesktopControl? desktop = null,
-        ISystemBackend? system = null)
+        ISystemBackend? system = null,
+        ComputerControl? computer = null)
     {
         ArgumentNullException.ThrowIfNull(systemStatus);
         ArgumentNullException.ThrowIfNull(reversibleActions);
@@ -65,7 +67,7 @@ public static class WindowsTools
         var ownPid = ownProcessId ?? Environment.ProcessId;
         var catalog = applications ?? ApplicationCatalog.Default;
         var desk = desktop ?? DesktopControl.Default;
-        var classifier = new ActionClassifier(catalog, desk);
+        var classifier = new ActionClassifier(catalog, desk, computer);
         var nameParameter = new ToolParameter("name", "Process name such as notepad or discord (no path, no extension needed).", ToolParameterKind.String, true, 64);
 
         var registry = new ToolRegistry(
@@ -219,6 +221,7 @@ public static class WindowsTools
 
             .. DesktopTools.Create(desk, classifier, catalog, reversibleActions),
             .. SystemTools.Create(system ?? WindowsSystemBackend.Default, reversibleActions),
+            .. ComputerTools.Create(computer ?? ComputerControl.Default, reversibleActions, catalog, desk),
         ]);
 
         // Per-command targets: the desktop keeps each command's current application and window separately.

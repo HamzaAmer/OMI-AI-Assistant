@@ -1,5 +1,6 @@
 using Jarvis.Brain;
 using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Computer;
 using Jarvis.Infrastructure.Llm;
 using Jarvis.Infrastructure.Runtime;
 using Jarvis.Infrastructure.Telegram;
@@ -39,7 +40,11 @@ public static class TelegramCommand
         var store = new PendingApprovalStore(new SqliteDatabase(runtime.DatabasePath));
         var gate = new TelegramApprovalGate(api, store, telegram.OwnerUserId, time);
         var observed = new ObservedExecutor(runtime.Executor);
-        var registry = WindowsTools.CreateRegistry(systemStatus, observed);
+
+        // Files and screenshots the owner asks for go back to them in this chat; files they send land in the controlled inbox.
+        var computer = runtime.Computer;
+        computer.Delivery = new TelegramOwnerDelivery(api, telegram.OwnerUserId);
+        var registry = WindowsTools.CreateRegistry(systemStatus, observed, computer: computer);
 
         // Commands run concurrently on a bounded scheduler. Provider calls have their own, smaller bound so a burst of messages cannot
         // exceed the provider's quota. A command waiting for an approval does not hold a slot.
@@ -47,7 +52,7 @@ public static class TelegramCommand
         var llm = chain[0];
         var llmClient = new BoundedLlmClient(LlmClientFactory.CreateChain(chain, createLlm, line => output.WriteLine(line)), IntSetting(getEnvironmentVariable, "JARVIS_MAX_CONCURRENT_LLM_CALLS", 2, 1, 8));
         var brain = new BrainService(llmClient, registry, new SlotReleasingApprovalGate(gate));
-        var transport = new TelegramTransport(api, telegram.OwnerUserId, brain, gate, store, registry, time, output, scheduler);
+        var transport = new TelegramTransport(api, telegram.OwnerUserId, brain, gate, store, registry, time, output, scheduler, computer);
         observed.Executed += transport.OnExecutedAsync;
 
         output.WriteLine("JARVIS v0.1 — Telegram");

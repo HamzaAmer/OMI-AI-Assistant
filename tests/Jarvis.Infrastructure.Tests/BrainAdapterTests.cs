@@ -296,6 +296,28 @@ public class WindowsToolsTests
             ["clear_clipboard"] = ToolSafety.ReversibleAction,
             ["show_notification"] = ToolSafety.ReversibleAction,
             ["power_action"] = ToolSafety.ReversibleAction,
+            ["fs_list"] = ToolSafety.ReadOnlySafe,
+            ["fs_info"] = ToolSafety.ReadOnlySafe,
+            ["fs_search"] = ToolSafety.ReadOnlySafe,
+            ["fs_read_text"] = ToolSafety.ReadOnlySafe,
+            ["storage_report"] = ToolSafety.ReadOnlySafe,
+            ["recycle_bin"] = ToolSafety.ReadOnlySafe,
+            ["archive_list"] = ToolSafety.ReadOnlySafe,
+            ["top_processes"] = ToolSafety.ReadOnlySafe,
+            ["file_operations"] = ToolSafety.ReadOnlySafe,
+            ["fs_create_folder"] = ToolSafety.ReversibleAction,
+            ["fs_write_text"] = ToolSafety.ReversibleAction,
+            ["fs_copy"] = ToolSafety.ReversibleAction,
+            ["fs_move"] = ToolSafety.ReversibleAction,
+            ["fs_rename"] = ToolSafety.ReversibleAction,
+            ["fs_delete"] = ToolSafety.ReversibleAction,
+            ["recycle_restore"] = ToolSafety.ReversibleAction,
+            ["recycle_empty"] = ToolSafety.ReversibleAction,
+            ["archive_create"] = ToolSafety.ReversibleAction,
+            ["archive_extract"] = ToolSafety.ReversibleAction,
+            ["fs_open"] = ToolSafety.ReversibleAction,
+            ["take_screenshot"] = ToolSafety.ReversibleAction,
+            ["send_file"] = ToolSafety.ReversibleAction,
             ["open_application"] = ToolSafety.LowRiskAction,
             ["terminate_process"] = ToolSafety.ReversibleAction,
         };
@@ -303,12 +325,17 @@ public class WindowsToolsTests
     }
 
     [Fact]
-    public void There_is_no_shell_path_pid_or_destructive_tool_or_parameter()
+    public void There_is_no_shell_command_script_executable_or_pid_tool_or_parameter()
     {
         var registry = WindowsTools.CreateRegistry(new FakeStatus(), new FakeExecutor(), new FakeProcesses(), null, TestApps.Catalog);
-        string[] forbidden = ["shell", "powershell", "cmd", "exec", "execute", "run", "command", "delete", "remove", "format", "shutdown", "reboot", "registry", "install", "write", "download", "kill"];
+
+        // Files are now a typed, approval-gated surface (delete goes to the Recycle Bin after the owner approves), so those words are
+        // allowed. There is still no way to run a program, a script or a command line, and no process id.
+        string[] forbidden = ["shell", "powershell", "cmd", "exec", "execute", "run", "command", "script", "format", "shutdown", "reboot", "registry", "install", "download", "kill"];
         Assert.DoesNotContain(registry.Tools, t => t.Name.Split('_').Any(word => forbidden.Contains(word, StringComparer.OrdinalIgnoreCase)));
-        Assert.DoesNotContain(registry.Tools.SelectMany(t => t.Parameters), p => new[] { "pid", "path", "command", "args", "arguments", "exe", "file" }.Contains(p.Name, StringComparer.OrdinalIgnoreCase));
+        Assert.DoesNotContain(
+            registry.Tools.SelectMany(t => t.Parameters),
+            p => new[] { "pid", "command", "args", "arguments", "exe", "executable", "script", "commandline", "cmdline", "shell" }.Contains(p.Name, StringComparer.OrdinalIgnoreCase));
         Assert.Equal(Enum.GetNames<ToolSafety>().Order(), ["LowRiskAction", "ReadOnlySafe", "ReversibleAction"]);
     }
 

@@ -1,4 +1,5 @@
 using Jarvis.Infrastructure.Apps;
+using Jarvis.Infrastructure.Computer;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 
@@ -11,7 +12,7 @@ public sealed record ActionDecision(ActionClass Class, string Reason);
 /// It looks at the live catalog and desktop, not at anything the model said, and it is asked again at every stage (the tool, the
 /// bridge, Policy and the runtime) so a window or control that changed since the request can only make the answer stricter or deny it.
 /// </summary>
-public sealed class ActionClassifier(IApplicationCatalog catalog, DesktopControl desktop)
+public sealed class ActionClassifier(IApplicationCatalog catalog, DesktopControl desktop, ComputerControl? computer = null)
 {
     public ActionDecision Classify(LocalCapabilityInvocation invocation)
     {
@@ -69,6 +70,25 @@ public sealed class ActionClassifier(IApplicationCatalog catalog, DesktopControl
                         ? new ActionDecision(ActionClass.LowRisk, "A routine system setting.")
                         : new ActionDecision(ActionClass.ApprovalRequired, "This changes the system, so it needs your approval.")
                     : new ActionDecision(ActionClass.Deny, "That is not a supported system action.");
+            case LocalCapabilityKind.ComputerControl:
+                {
+                    // Concrete paths and item states, decided by code: a protected or sensitive place, a program to run, or an unknown
+                    // shape is denied; deleting, replacing and emptying always need the owner; the rest is routine owner-data work.
+                    if (ComputerAction.TryParse(invocation.Name) is not { } action)
+                    {
+                        return new ActionDecision(ActionClass.Deny, "That is not a supported computer action.");
+                    }
+
+                    if ((computer ?? ComputerControl.Default).DenyReason(action) is { } reason)
+                    {
+                        return new ActionDecision(ActionClass.Deny, reason);
+                    }
+
+                    return action.Risk == ComputerRisk.LowRisk
+                        ? new ActionDecision(ActionClass.LowRisk, "A routine action on the owner's own files.")
+                        : new ActionDecision(ActionClass.ApprovalRequired, "This changes or deletes files, so it needs your approval.");
+                }
+
             default:
                 return new ActionDecision(ActionClass.Deny, "Unsupported action.");
         }

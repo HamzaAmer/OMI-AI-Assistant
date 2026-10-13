@@ -7,6 +7,7 @@ using Jarvis.Core.Contracts;
 using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Computer;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Platform;
@@ -33,11 +34,13 @@ public sealed class ProtectedActionService(
     IIdentityGenerator identities,
     IApplicationCatalog catalog,
     DesktopControl? desktopControl = null,
-    ISystemBackend? systemBackend = null) : IReversibleActionExecutor
+    ISystemBackend? systemBackend = null,
+    ComputerControl? computerControl = null) : IReversibleActionExecutor
 {
     private readonly ISystemBackend _system = systemBackend ?? WindowsSystemBackend.Default;
     private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
-    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default);
+    private readonly ComputerControl _computer = computerControl ?? ComputerControl.Default;
+    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default, computerControl);
 
     private static readonly ActorIdentity Actor = ActorIdentity.ForAgent(AgentId.Create("jarvis"));
     private static readonly PrincipalId Owner = PrincipalId.Create("owner-local");
@@ -46,7 +49,7 @@ public sealed class ProtectedActionService(
     {
         ArgumentNullException.ThrowIfNull(approvedArguments);
 
-        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments, catalog, _desktop) is not { } invocation)
+        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments, catalog, _desktop, _computer) is not { } invocation)
         {
             return DesktopTools.TargetRefusal(toolName, approvedArguments, catalog, _desktop)
                    ?? ToolResult.Error("Not executed: this is not a supported protected action.");
@@ -69,9 +72,20 @@ public sealed class ProtectedActionService(
             return ToolResult.Error("Not executed: this action was not approved by the owner.");
         }
 
+        // An approved computer action must still be exactly what the approval prompt showed: the same items in the same state.
+        // Anything that changed since (or an approval that this process never showed) is refused and the owner is asked again.
+        if (invocation.Kind == LocalCapabilityKind.ComputerControl && !lowRisk
+            && !_computer.MatchesApproved(approvedArguments.ApprovalFingerprint, invocation.Name))
+        {
+            return ToolResult.Error("Not executed: the files changed after the approval was shown (or the approval is no longer valid). Nothing was changed; ask the owner again.");
+        }
+
         // Commands may run at the same time, but two mutations of the same application take turns. Reads and other applications are not held up.
+        // Computer actions take turns per path: overlapping paths wait for each other, independent ones run side by side.
         // The owner's approval (if any) was already given before this point, so waiting for the owner never holds this lock.
-        using var turn = await _desktop.Locks.AcquireAsync(ResourceKeyOf(invocation), cancellationToken);
+        using var turn = invocation.Kind == LocalCapabilityKind.ComputerControl && ComputerAction.TryParse(invocation.Name) is { } computerAction
+            ? await _computer.Locks.AcquireAsync(computerAction.ResourceKeys, cancellationToken)
+            : await _desktop.Locks.AcquireAsync(ResourceKeyOf(invocation), cancellationToken);
 
         // For an application start: which processes already had windows, so a new one can be recognized as the one just started.
         HashSet<int>? windowOwnersBefore = invocation.Kind == LocalCapabilityKind.OpenInstalledApplication ? [.. _desktop.Windows().Select(w => w.Pid)] : null;
@@ -137,7 +151,7 @@ public sealed class ProtectedActionService(
             ready = await _desktop.WaitForWindowAsync(invocation.Readable, invocation.Name, windowOwnersBefore, cancellationToken);
         }
 
-        return Describe(result, invocation, closed, ready);
+        return Describe(result, invocation, closed, ready, operationId.Value);
     }
 
     /// <summary>The application a protected action works on, as a lock key: all mutations of one application serialize, different ones do not.</summary>
@@ -168,15 +182,15 @@ public sealed class ProtectedActionService(
     private static ToolResult Stopped(string step) =>
         ToolResult.Error($"Not executed: JARVIS could not finish {step}, so nothing was done on the computer.");
 
-    private ToolResult Describe(ProtectedExecutionResult result, LocalCapabilityInvocation invocation, TaskLifecycleResult? closed, bool? ready = null)
+    private ToolResult Describe(ProtectedExecutionResult result, LocalCapabilityInvocation invocation, TaskLifecycleResult? closed, bool? ready = null, string? operationId = null)
     {
         var audit = result.Audit?.ToString();
         switch (result)
         {
             case ProtectedExecutionResult.Executed executed:
-                return Outcome(executed.Execution, invocation, audit, "persisted", TaskState(closed), ready);
+                return Outcome(executed.Execution, invocation, audit, "persisted", TaskState(closed), ready, operationId);
             case ProtectedExecutionResult.ExecutedCompletionPending pending:
-                return Outcome(pending.Execution, invocation, audit, "pending", "not closed: completion pending");
+                return Outcome(pending.Execution, invocation, audit, "pending", "not closed: completion pending", null, operationId);
             case ProtectedExecutionResult.PolicyDenied:
                 return ToolResult.Error("Not executed: denied by policy.");
             case ProtectedExecutionResult.PolicyUnavailable:
@@ -244,8 +258,36 @@ public sealed class ProtectedActionService(
         _ => $"not closed ({closed.GetType().Name})",
     };
 
-    private ToolResult Outcome(Jarvis.Core.Failure.ExecutionResult execution, LocalCapabilityInvocation invocation, string? audit, string completion, string task, bool? ready = null)
+    private ToolResult Outcome(
+        Jarvis.Core.Failure.ExecutionResult execution, LocalCapabilityInvocation invocation, string? audit, string completion, string task, bool? ready = null,
+        string? operationId = null)
     {
+        if (invocation.Kind == LocalCapabilityKind.ComputerControl && ComputerAction.TryParse(invocation.Name) is { } computerAction)
+        {
+            var detail = operationId is null ? null : _computer.Results.Take(operationId);
+            if (execution.IsSuccess)
+            {
+                return ToolResult.Ok(new
+                {
+                    status = "success",
+                    action = computerAction.Describe.TrimEnd('?'),
+                    detail = detail?.Message,
+                    items = detail?.ItemsDone,
+                    bytes = detail?.Bytes,
+                    path = detail?.Path,
+                    recorded = completion,
+                    task,
+                    audit,
+                });
+            }
+
+            if (!execution.IsUnknownOutcome)
+            {
+                var partial = detail is { Status: ComputerStatus.Partial };
+                return ToolResult.Error((detail?.Message ?? "Windows refused that, or it cannot be done. Nothing was changed.")
+                    + (partial ? " (partial result)" : string.Empty));
+            }
+        }
         if (invocation.Kind == LocalCapabilityKind.SystemControl && SystemAction.TryParse(invocation.Name) is { } system)
         {
             if (execution.IsSuccess)

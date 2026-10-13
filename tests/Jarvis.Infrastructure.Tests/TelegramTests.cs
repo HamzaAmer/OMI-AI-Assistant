@@ -39,6 +39,28 @@ internal sealed class FakeTelegram : ITelegramApi
 
     public Task SendTypingAsync(long chatId, CancellationToken cancellationToken) => Task.CompletedTask;
 
+    public readonly ConcurrentQueue<(string Path, string? Caption, byte[] Content)> Documents = new();
+    public readonly ConcurrentQueue<(string Path, string? Caption)> Photos = new();
+    public readonly Dictionary<string, byte[]> Downloadable = [];
+
+    public Task SendDocumentAsync(long chatId, string path, string? caption, CancellationToken cancellationToken)
+    {
+        Documents.Enqueue((path, caption, File.ReadAllBytes(path)));
+        return Task.CompletedTask;
+    }
+
+    public Task SendPhotoAsync(long chatId, string path, string? caption, CancellationToken cancellationToken)
+    {
+        Photos.Enqueue((path, caption));
+        return Task.CompletedTask;
+    }
+
+    public Task DownloadFileAsync(string fileId, string destinationPath, CancellationToken cancellationToken)
+    {
+        File.WriteAllBytes(destinationPath, Downloadable.TryGetValue(fileId, out var bytes) ? bytes : []);
+        return Task.CompletedTask;
+    }
+
     public (int Id, string Text, IReadOnlyList<TelegramButton>? Buttons)[] Messages => [.. Sent];
 
     public async Task<IReadOnlyList<TelegramButton>> WaitForApprovalAsync(int number)

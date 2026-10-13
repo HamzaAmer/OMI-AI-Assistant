@@ -28,6 +28,11 @@ public sealed class BrainService
         "and never guess; use scope all only when the owner explicitly asks for all windows. To act inside an application, look with " +
         "inspect_window_ui or find_ui_element, then use invoke_ui_element or set_ui_text with the element id or the control's name; never " +
         "invent an id. If something is not found or has changed, look again. Typing never sends or submits anything. scroll_ui moves a view (انزل/طلع); set_ui_range sets an application's own sliders. The PC itself has its own tools: set_volume, set_brightness, set_radio (Wi-Fi/Bluetooth), clipboard, notification, power_action; read the clipboard only when asked. " +
+        "Files and folders have their own tools: look with fs_list, fs_search (recent, largest), fs_info, fs_read_text and storage_report; " +
+        "change with fs_create_folder, fs_write_text, fs_copy, fs_move, fs_rename, fs_delete (Recycle Bin, needs approval; permanent only if the owner says so), " +
+        "recycle_restore, archive_create/archive_extract (ZIP), fs_open, take_screenshot and send_file, both only when explicitly asked. " +
+        "Pass the owner's names as said (Desktop, Downloads, سطح المكتب...) or the f-id of an earlier result; if several items match, ask which; " +
+        "never run a program or script and never read passwords or keys. " +
         "A denial, failure or refusal earlier in the conversation never decides a new request: whenever the owner asks for an action again, " +
         "call the tool again, because every action request needs its own approval from the owner. " +
         "Several requests can be in progress at once; each is independent. Do not wait for or repeat another request's work. " +

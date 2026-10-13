@@ -56,7 +56,13 @@ public sealed record TelegramSettings
 
 public sealed record TelegramUpdate(long UpdateId, TelegramMessage? Message, TelegramCallback? Callback);
 
-public sealed record TelegramMessage(long UserId, long ChatId, bool IsPrivate, string? Text);
+public sealed record TelegramMessage(long UserId, long ChatId, bool IsPrivate, string? Text)
+{
+    /// <summary>A document or photo the sender attached, if any.</summary>
+    public TelegramFile? File { get; init; }
+}
+
+public sealed record TelegramFile(string FileId, string FileName, long Size);
 
 public sealed record TelegramCallback(string Id, long UserId, long ChatId, int MessageId, string? Data);
 
@@ -75,4 +81,15 @@ public interface ITelegramApi
     Task AnswerCallbackAsync(string callbackId, string? text, CancellationToken cancellationToken);
 
     Task SendTypingAsync(long chatId, CancellationToken cancellationToken);
+
+    /// <summary>Sends one local file as a document. Only called for a file the owner explicitly asked to receive.</summary>
+    Task SendDocumentAsync(long chatId, string path, string? caption, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    Task SendPhotoAsync(long chatId, string path, string? caption, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    /// <summary>Downloads a file the owner sent to <paramref name="destinationPath"/>.</summary>
+    Task DownloadFileAsync(string fileId, string destinationPath, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 }

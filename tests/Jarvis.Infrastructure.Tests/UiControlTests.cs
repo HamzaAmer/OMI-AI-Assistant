@@ -265,13 +265,13 @@ public class UiInspectionTests
     {
         using var h = new Harness(desktop: new DesktopRig().Desktop);
         var names = h.Registry.Tools.Select(t => t.Name).ToArray();
-        foreach (var forbidden in new[] { "click_at", "press_key", "type_anywhere", "send_keys", "mouse", "move_cursor", "screenshot" })
+        foreach (var forbidden in new[] { "click_at", "press_key", "type_anywhere", "send_keys", "mouse", "move_cursor" })
         {
             Assert.DoesNotContain(names, n => n.Contains(forbidden, StringComparison.OrdinalIgnoreCase));
         }
 
         var parameters = h.Registry.Tools.SelectMany(t => t.Parameters).Select(p => p.Name).ToArray();
-        foreach (var forbidden in new[] { "x", "y", "hwnd", "handle", "pid", "key", "keys", "coordinates", "path", "command", "automation_id" })
+        foreach (var forbidden in new[] { "x", "y", "hwnd", "handle", "pid", "key", "keys", "coordinates", "command", "automation_id" })
         {
             Assert.DoesNotContain(forbidden, parameters);
         }
