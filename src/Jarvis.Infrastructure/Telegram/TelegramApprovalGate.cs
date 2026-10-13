@@ -4,6 +4,16 @@ using Jarvis.Brain;
 
 namespace Jarvis.Infrastructure.Telegram;
 
+/// <summary>An approval that is waiting for the owner, as another surface may show it. It carries no arguments and no ids beyond its own.</summary>
+public sealed record PendingApprovalInfo(string Id, string ToolName, string Summary, string CommandId, DateTimeOffset ExpiresAt);
+
+public enum ApprovalResolution
+{
+    Approved,
+    Denied,
+    Expired,
+}
+
 /// <summary>
 /// The Telegram implementation of the Brain's approval gate. It never decides anything: it persists a pending approval, shows the
 /// owner Approve/Deny buttons and waits until the owner's callback is recorded (see <see cref="TelegramTransport"/>) or the approval
@@ -30,6 +40,36 @@ public sealed class TelegramApprovalGate(
 
     private TimeSpan Lifetime => lifetime ?? DefaultLifetime;
 
+    /// <summary>Raised when an approval was created and is waiting for the owner. Lets another view of the same authority (the desktop) show it.</summary>
+    public event Action<PendingApprovalInfo>? Created;
+
+    /// <summary>Raised once when an approval was decided or expired, whichever surface decided it.</summary>
+    public event Action<string, ApprovalResolution>? Resolved;
+
+    /// <summary>
+    /// Records the owner's decision made on another surface (the desktop) through the same one-time store as a Telegram tap: an atomic,
+    /// once-only transition, so the other surface can never apply it again. Returns false if it was already decided or expired.
+    /// </summary>
+    public bool Decide(string id, bool approve)
+    {
+        if (store.TryDecide(id, ownerUserId, approve, Now()) != DecisionOutcome.Applied)
+        {
+            return false;
+        }
+
+        TryResolve(id, approve);
+        if (_messages.TryGetValue(id, out var messageId) && messageId > 0)
+        {
+            _ = TryEditAsync(messageId, approve ? "✅ Approved (from the desktop)." : DeniedText);
+            if (!approve)
+            {
+                _messages.TryRemove(id, out _);
+            }
+        }
+
+        return true;
+    }
+
     public async Task<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
     {
         var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
@@ -40,9 +80,18 @@ public sealed class TelegramApprovalGate(
         try
         {
             store.Create(id, ownerUserId, request.ToolName, request.CanonicalArguments, request.Fingerprint, summary, Now(), Lifetime);
-            var messageId = await api.SendTextAsync(
-                ownerUserId, summary, [new TelegramButton("✅ Approve", ApproveMarker + id), new TelegramButton("❌ Deny", DenyMarker + id)], cancellationToken);
-            _messages[id] = messageId;
+            Created?.Invoke(new PendingApprovalInfo(id, request.ToolName, request.Description, request.CommandId, time.GetUtcNow() + Lifetime));
+            var messageId = 0;
+            try
+            {
+                messageId = await api.SendTextAsync(
+                    ownerUserId, summary, [new TelegramButton("✅ Approve", ApproveMarker + id), new TelegramButton("❌ Deny", DenyMarker + id)], cancellationToken);
+                _messages[id] = messageId;
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The chat is unreachable: the approval is still valid and can be decided on the desktop.
+            }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(Lifetime);
@@ -63,6 +112,7 @@ public sealed class TelegramApprovalGate(
                 {
                     await TryEditAsync(messageId, ExpiredText);
                     _messages.TryRemove(id, out _);
+                    Resolved?.Invoke(id, ApprovalResolution.Expired);
                     return new ApprovalDecision(request.CallId, request.Fingerprint, false, id);
                 }
 
@@ -79,12 +129,26 @@ public sealed class TelegramApprovalGate(
     internal bool TryTakeMessage(string approvalId, out int messageId) => _messages.TryRemove(approvalId, out messageId);
 
     /// <summary>Hands a recorded decision to the Brain turn still waiting for it. False if none is waiting (for example after a restart).</summary>
-    internal bool TryResolve(string id, bool approved) => _waiting.TryGetValue(id, out var waiter) && waiter.TrySetResult(approved);
+    internal bool TryResolve(string id, bool approved)
+    {
+        var resolved = _waiting.TryGetValue(id, out var waiter) && waiter.TrySetResult(approved);
+        if (resolved)
+        {
+            Resolved?.Invoke(id, approved ? ApprovalResolution.Approved : ApprovalResolution.Denied);
+        }
+
+        return resolved;
+    }
 
     private long Now() => time.GetUtcNow().ToUnixTimeMilliseconds();
 
     private async Task TryEditAsync(int messageId, string text)
     {
+        if (messageId <= 0)
+        {
+            return;
+        }
+
         try
         {
             await api.EditTextAsync(ownerUserId, messageId, text, CancellationToken.None);

@@ -15,7 +15,7 @@ namespace Jarvis.Infrastructure.Llm;
 /// </summary>
 public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeSpan? requestTimeout = null) : ILlmClient
 {
-    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
+    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(12);
 
     // Current Gemini models return an opaque thought signature with each function call and reject the follow-up without it. The Brain's
     // messages have no such field, so the client keeps the signatures by (generated) tool call id and puts them back when it rebuilds a request.

@@ -15,7 +15,7 @@ namespace Jarvis.Infrastructure.Llm;
 /// </summary>
 public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, TimeSpan? requestTimeout = null) : ILlmClient
 {
-    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
+    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(12);
 
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)

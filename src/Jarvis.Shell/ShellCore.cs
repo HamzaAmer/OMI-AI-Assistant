@@ -1,0 +1,651 @@
+using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using Jarvis.Brain;
+using Jarvis.Infrastructure.Computer;
+
+namespace Jarvis.Shell;
+
+public sealed class ShellCoreOptions
+{
+    public ProgressBoard? Progress { get; init; }
+
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    public IStatusSource? Status { get; init; }
+
+    public IAppSource? Apps { get; init; }
+
+    /// <summary>
+    /// Runs one registry tool through the normal protected path (used only for the shell's low-risk quick actions: focus, minimize,
+    /// maximize, open a folder). It is never given a way to approve anything.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<ToolResult>>? RunTool { get; init; }
+
+    public TimeSpan StatusInterval { get; init; } = TimeSpan.FromSeconds(4);
+
+    /// <summary>The window list is the expensive read, so it is taken on every Nth status round (and after any command finishes).</summary>
+    public int AppsEveryRounds { get; init; } = 3;
+
+    /// <summary>The slow device values (battery, connectivity, brightness) are read on every Nth status round (and after any command).</summary>
+    public int FullStatusEveryRounds { get; init; } = 8;
+}
+
+/// <summary>
+/// The presentation heart of the desktop shell. It owns no authority: commands are submitted to the SAME scheduler and Brain that
+/// Telegram uses, lifecycle comes from the Brain's read-only observer, and approvals come from the shared approval authority. It turns
+/// those facts into view-models (conversation, tasks, status, activity) and never completes anything itself: a command is "completed"
+/// only when the Brain reports it so.
+/// </summary>
+public sealed class ShellCore : Observable, IBrainObserver, IDisposable
+{
+    public const int MaxActivity = 20;
+    public const int MaxConversation = 300;
+
+    private static readonly AsyncLocal<CommandViewModel?> Pending = new();
+
+    private readonly BrainService _brain;
+    private readonly CommandScheduler _scheduler;
+    private readonly IApprovalAuthority _approvals;
+    private readonly IShellDispatcher _ui;
+    private readonly ShellCoreOptions _options;
+    private readonly ConcurrentDictionary<string, CommandViewModel> _byBrainId = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CommandViewModel> _byApproval = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ToolSafety> _safety = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _stop = new();
+    private OrbState _orb = OrbState.Idle;
+    private AiAvailability _ai = AiAvailability.Available;
+    private TelegramStatus _telegram = TelegramStatus.NotConfigured;
+    private bool _online = true;
+    private bool _active = true;
+    private DateTimeOffset _errorUntil = DateTimeOffset.MinValue;
+    private int _statusRound;
+    private int _nudge;
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+
+    public ShellCore(BrainService brain, CommandScheduler scheduler, IApprovalAuthority approvals, IShellDispatcher ui, ShellCoreOptions? options = null)
+    {
+        _brain = brain;
+        _scheduler = scheduler;
+        _approvals = approvals;
+        _ui = ui;
+        _options = options ?? new ShellCoreOptions();
+        brain.Observer = this;
+        approvals.Raised += OnApprovalRaised;
+        approvals.Resolved += OnApprovalResolved;
+    }
+
+    public ObservableCollection<CommandViewModel> Conversation { get; } = [];
+
+    public ObservableCollection<ActiveTaskItem> Tasks { get; } = [];
+
+    public ObservableCollection<ActivityItem> Activity { get; } = [];
+
+    public ObservableCollection<AppItem> Apps { get; } = [];
+
+    public StatusViewModel Status { get; } = new();
+
+    public OrbState Orb
+    {
+        get => _orb;
+        private set => Set(ref _orb, value);
+    }
+
+    public AiAvailability Ai
+    {
+        get => _ai;
+        private set
+        {
+            if (Set(ref _ai, value))
+            {
+                Raise(nameof(AiText));
+            }
+        }
+    }
+
+    public TelegramStatus Telegram
+    {
+        get => _telegram;
+        private set
+        {
+            if (Set(ref _telegram, value))
+            {
+                Raise(nameof(TelegramText));
+            }
+        }
+    }
+
+    public string AiText => Ai switch
+    {
+        AiAvailability.Available => "AI · available",
+        AiAvailability.Degraded => "AI · degraded",
+        _ => "AI · unavailable",
+    };
+
+    public string TelegramText => Telegram switch
+    {
+        TelegramStatus.Connected => "Telegram · connected",
+        TelegramStatus.Connecting => "Telegram · connecting",
+        TelegramStatus.Disconnected => "Telegram · disconnected",
+        _ => "Telegram · not configured",
+    };
+
+    public bool IsOnline
+    {
+        get => _online;
+        private set
+        {
+            if (Set(ref _online, value))
+            {
+                UpdateOrb();
+            }
+        }
+    }
+
+    /// <summary>The voice system is parked: the mic stays hidden/disabled until a voice runtime reports itself active.</summary>
+    public bool VoiceAvailable => false;
+
+    // ------------------------------------------------------------------ owner input
+
+    /// <summary>
+    /// Accepts a command at once and returns its view-model. Many can run together, finish out of order, and wait for approval without
+    /// blocking anything: it goes to the same scheduler as every other transport.
+    /// </summary>
+    public CommandViewModel Submit(string text, IReadOnlyList<string>? attachments = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        var shown = text.Trim();
+        var message = shown;
+        if (attachments is { Count: > 0 })
+        {
+            // An attachment is only an explicit reference the owner chose: the exact path travels with the command as text. Nothing
+            // is read or uploaded here; the same policy and bounded reads apply when a tool looks at it.
+            message += "\n\n" + string.Join("\n", attachments.Select(a => "Attached file (chosen by the owner): " + a));
+            shown += "\n" + string.Join("\n", attachments.Select(a => "📎 " + Path.GetFileName(a)));
+        }
+
+        var vm = new CommandViewModel(shown, CommandOrigin.Desktop, _options.Time.GetUtcNow());
+        _ui.Post(() =>
+        {
+            Conversation.Add(vm);
+            while (Conversation.Count > MaxConversation)
+            {
+                Conversation.RemoveAt(0);
+            }
+
+            UpdateOrb();
+        });
+
+        var handle = _scheduler.Submit(async token =>
+        {
+            using var origin = CommandOrigin.Begin(CommandOrigin.Desktop);
+            Pending.Value = vm;
+            try
+            {
+                await _brain.RespondAsync(message, token);
+            }
+            catch (OperationCanceledException)
+            {
+                Finish(vm, CommandPhase.Cancelled, null);
+            }
+            catch (Exception)
+            {
+                Finish(vm, CommandPhase.Failed, FriendlyUnavailable);
+                MarkAi(AiAvailability.Unavailable);
+            }
+            finally
+            {
+                Pending.Value = null;
+            }
+        });
+        vm.CancelAction = handle.Cancel;
+        return vm;
+    }
+
+    public const string FriendlyDoneButUnavailable =
+        "The action was carried out, but I could not finish the reply (AI provider temporarily unavailable) · تم تنفيذ الإجراء لكن تعذّر إكمال الرد.";
+
+    public const string FriendlyUnavailable = "AI provider temporarily unavailable · الاتصال بخدمة الذكاء الاصطناعي غير متاح حالياً.";
+
+    /// <summary>A shell quick action (focus, minimize, maximize, open folder, reveal). Low-risk tools only; anything else is refused.</summary>
+    public async Task<bool> RunQuickActionAsync(string tool, string argumentsJson, CancellationToken cancellationToken = default)
+    {
+        if (_options.RunTool is null || tool is not ("focus_window" or "minimize_window" or "maximize_window" or "restore_window" or "fs_open"))
+        {
+            return false;
+        }
+
+        var result = await _options.RunTool(tool, argumentsJson, cancellationToken);
+        return result.Success;
+    }
+
+    // ------------------------------------------------------------------ Brain observer
+
+    void IBrainObserver.CommandStarted(string commandId, string text, string? origin)
+    {
+        var vm = Pending.Value;
+        if (vm is null)
+        {
+            // A command from another transport (Telegram): the desktop shows it too, labelled by where it came from.
+            vm = new CommandViewModel(text, origin ?? CommandOrigin.Telegram, _options.Time.GetUtcNow());
+            var remote = vm;
+            _ui.Post(() => Conversation.Add(remote));
+        }
+
+        vm.BrainCommandId = commandId;
+        _byBrainId[commandId] = vm;
+        // The command stays Accepted: "Thinking" is shown only when a model is really asked (Thinking event), so an instant
+        // command goes Accepted → Executing → Done and never claims to think.
+        _ui.Post(UpdateOrb);
+    }
+
+    void IBrainObserver.Thinking(string commandId)
+    {
+        if (_byBrainId.TryGetValue(commandId, out var vm))
+        {
+            _ui.Post(() =>
+            {
+                if (vm.Phase is not CommandPhase.WaitingApproval && !vm.IsFinished)
+                {
+                    vm.Phase = CommandPhase.Thinking;
+                    vm.Activity = null;
+                }
+
+                UpdateOrb();
+            });
+        }
+    }
+
+    void IBrainObserver.ToolStarted(string commandId, string tool, string description, ToolSafety safety)
+    {
+        _safety[commandId] = safety;
+        if (_byBrainId.TryGetValue(commandId, out var vm))
+        {
+            _ui.Post(() =>
+            {
+                if (vm.Phase is not CommandPhase.WaitingApproval && !vm.IsFinished)
+                {
+                    vm.Phase = CommandPhase.Executing;
+                }
+
+                vm.Activity = Plain(description);
+                UpdateOrb();
+            });
+        }
+    }
+
+    void IBrainObserver.ToolFinished(string commandId, string tool, string description, bool success, string content)
+    {
+        if (!_byBrainId.TryGetValue(commandId, out var vm))
+        {
+            return;
+        }
+
+        var presented = ResultPresenter.Present(tool, content);
+        // A change is anything the registry did not classify as a plain read: the Brain's own classification, not a list of names.
+        var isChange = _safety.TryRemove(commandId, out var safety) && safety != ToolSafety.ReadOnlySafe;
+        _ui.Post(() =>
+        {
+            if (presented.Files.Count > 0)
+            {
+                vm.Files.Clear();
+                foreach (var file in presented.Files)
+                {
+                    vm.Files.Add(file);
+                }
+            }
+
+            if (presented.ScreenshotPath is not null)
+            {
+                vm.ScreenshotPath = presented.ScreenshotPath;
+            }
+
+            if (isChange && success)
+            {
+                vm.ChangesDone++;
+            }
+
+            if (isChange)
+            {
+                Activity.Insert(0, new ActivityItem(Plain(description) + (success ? string.Empty : " — failed"), success, _options.Time.GetUtcNow()));
+                while (Activity.Count > MaxActivity)
+                {
+                    Activity.RemoveAt(Activity.Count - 1);
+                }
+            }
+
+            vm.Activity = null;
+            UpdateOrb();
+        });
+    }
+
+    void IBrainObserver.CommandFinished(string commandId, BrainReply reply)
+    {
+        if (!_byBrainId.TryGetValue(commandId, out var vm))
+        {
+            return;
+        }
+
+        if (reply.Route is "local" or "batch")
+        {
+            // An instant command: no model was asked, so it neither promotes nor demotes the AI status.
+            Finish(vm, reply.LocalToolSucceeded == false ? CommandPhase.Failed : CommandPhase.Completed, reply.Text);
+        }
+        else if (reply.Failed)
+        {
+            MarkAi(AiAvailability.Unavailable);
+            Finish(vm, CommandPhase.Failed, vm.ChangesDone > 0 ? FriendlyDoneButUnavailable : FriendlyUnavailable);
+        }
+        else
+        {
+            MarkAi(Ai == AiAvailability.Unavailable ? AiAvailability.Available : Ai);
+            Finish(vm, CommandPhase.Completed, reply.Text);
+        }
+
+        _byBrainId.TryRemove(commandId, out _);
+
+        // A finished command may have changed windows, volume or brightness: the next round reads everything.
+        Interlocked.Exchange(ref _nudge, 1);
+        if (_options.Status is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(1200);
+                await RefreshAsync();
+            });
+        }
+    }
+
+    private void Finish(CommandViewModel vm, CommandPhase phase, string? reply)
+    {
+        _ui.Post(() =>
+        {
+            foreach (var card in vm.Approvals.Where(a => a.IsPending))
+            {
+                card.Resolve(ApprovalCardState.Expired);
+            }
+
+            vm.Activity = null;
+            vm.ProgressPercent = null;
+            vm.ProgressText = null;
+            if (reply is not null)
+            {
+                vm.Reply = reply;
+            }
+
+            vm.Phase = phase;
+            if (phase == CommandPhase.Failed)
+            {
+                _errorUntil = _options.Time.GetUtcNow() + TimeSpan.FromSeconds(3);
+            }
+
+            RebuildTasks();
+            UpdateOrb();
+        });
+    }
+
+    // ------------------------------------------------------------------ approvals (shared authority)
+
+    private void OnApprovalRaised(ApprovalRaised raised)
+    {
+        _ui.Post(() =>
+        {
+            CommandViewModel? vm = null;
+            var known = !string.IsNullOrEmpty(raised.CommandId) && _byBrainId.TryGetValue(raised.CommandId, out vm);
+            var card = new ApprovalCardViewModel(
+                raised.Id, raised.Summary, ApprovalWording.WarningFor(raised.Summary), raised.ExpiresAt, _approvals.Decide, vm?.OwnerRtl ?? false);
+            if (known && vm is not null)
+            {
+                _byApproval[raised.Id] = vm;
+                vm.Approvals.Add(card);
+                vm.Phase = CommandPhase.WaitingApproval;
+            }
+            else
+            {
+                // An approval whose command this shell has not seen: still shown, so no request is ever hidden from the owner.
+                var orphan = new CommandViewModel(raised.Summary, "approval", _options.Time.GetUtcNow()) { Phase = CommandPhase.WaitingApproval };
+                orphan.Approvals.Add(card);
+                _byApproval[raised.Id] = orphan;
+                Conversation.Add(orphan);
+            }
+
+            UpdateOrb();
+            RebuildTasks();
+        });
+    }
+
+    private void OnApprovalResolved(string id, ApprovalCardState state)
+    {
+        _ui.Post(() =>
+        {
+            if (_byApproval.TryRemove(id, out var vm))
+            {
+                foreach (var card in vm.Approvals.Where(c => c.Id == id))
+                {
+                    card.Resolve(state);
+                }
+
+                if (vm.Phase == CommandPhase.WaitingApproval && !vm.Approvals.Any(a => a.IsPending))
+                {
+                    vm.Phase = vm.BrainCommandId is null ? CommandPhase.Completed : CommandPhase.Executing;
+                }
+            }
+
+            UpdateOrb();
+            RebuildTasks();
+        });
+    }
+
+    // ------------------------------------------------------------------ connection state
+
+    public void SetTelegram(TelegramStatus status) => _ui.Post(() => Telegram = status);
+
+    public void SetOnline(bool online) => _ui.Post(() => IsOnline = online);
+
+    /// <summary>One sanitized diagnostic line from the provider failover, used only to color the compact AI status.</summary>
+    public void NoteProviderLine(string line)
+    {
+        if (line.Contains("answered by none", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkAi(AiAvailability.Unavailable);
+        }
+        else if (line.Contains("->", StringComparison.Ordinal) || line.Contains("resting", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkAi(AiAvailability.Degraded);
+        }
+        else if (line.Contains("ok;", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkAi(AiAvailability.Available);
+        }
+    }
+
+    private void MarkAi(AiAvailability state) => _ui.Post(() => Ai = state);
+
+    // ------------------------------------------------------------------ live panels
+
+    /// <summary>Starts the bounded refresh loops. Status is read every few seconds, only while the window is active.</summary>
+    public void Start()
+    {
+        _ = Task.Run(() => LoopAsync(_stop.Token));
+        _ = Task.Run(() => TickAsync(_stop.Token));
+    }
+
+    // Elapsed time and real progress move every second, but only while something is running.
+    private async Task TickAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (_active)
+                {
+                    _ui.Post(() =>
+                    {
+                        if (Conversation.Any(c => c.IsRunning))
+                        {
+                            RebuildTasks();
+                        }
+                    });
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down.
+        }
+    }
+
+    public void SetActive(bool active) => _active = active;
+
+    private async Task LoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(_options.StatusInterval);
+        try
+        {
+            do
+            {
+                if (_active)
+                {
+                    await RefreshAsync(cancellationToken);
+                }
+            }
+            while (await timer.WaitForNextTickAsync(cancellationToken));
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down.
+        }
+    }
+
+    /// <summary>One refresh of status, apps and the task list. Exposed so tests and the window can ask for it directly.</summary>
+    public async Task RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        // One refresh at a time: a round that arrives while another is running is simply skipped.
+        if (!await _refreshGate.WaitAsync(0, cancellationToken))
+        {
+            return;
+        }
+
+        try
+        {
+            await RefreshCoreAsync(cancellationToken);
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+    }
+
+    private async Task RefreshCoreAsync(CancellationToken cancellationToken)
+    {
+        var round = _statusRound++;
+        var nudged = Interlocked.Exchange(ref _nudge, 0) == 1;
+        if (_options.Status is not null)
+        {
+            try
+            {
+                var snapshot = await _options.Status.ReadAsync(nudged || round % _options.FullStatusEveryRounds == 0, cancellationToken);
+                _ui.Post(() => Status.Apply(snapshot));
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                // A failing status read leaves the last values; the rest of the shell is unaffected.
+            }
+        }
+
+        if (_options.Apps is not null && (nudged || round % _options.AppsEveryRounds == 0))
+        {
+            try
+            {
+                var apps = _options.Apps.Read();
+                _ui.Post(() => Replace(Apps, apps));
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                // Same: the panel keeps its last list.
+            }
+        }
+
+        _ui.Post(RebuildTasks);
+    }
+
+    private void RebuildTasks()
+    {
+        var now = _options.Time.GetUtcNow();
+        var active = _options.Progress?.Active() ?? [];
+        var tasks = new List<ActiveTaskItem>();
+        foreach (var vm in Conversation.Where(c => c.IsRunning))
+        {
+            var progress = vm.BrainCommandId is null ? null : active.FirstOrDefault(p => p.CommandId == vm.BrainCommandId);
+            vm.ProgressPercent = progress?.Percent;
+            vm.ProgressText = progress?.Text;
+            var waiting = vm.Phase == CommandPhase.WaitingApproval;
+            var detail = waiting ? vm.PhaseText : vm.Activity ?? vm.PhaseText;
+            tasks.Add(new ActiveTaskItem(
+                vm.BrainCommandId ?? vm.StartedAt.ToUnixTimeMilliseconds().ToString(),
+                Short(vm.OwnerText),
+                progress is null ? detail : progress.Text,
+                progress?.Percent,
+                Elapsed(now - vm.StartedAt),
+                waiting));
+        }
+
+        // Operations with no command of their own (none today) would be shown too, so no real work is hidden.
+        foreach (var progress in active.Where(p => p.CommandId is null || !_byBrainId.ContainsKey(p.CommandId)))
+        {
+            tasks.Add(new ActiveTaskItem(progress.Id, progress.Verb, progress.Text, progress.Percent, string.Empty, false));
+        }
+
+        Replace(Tasks, tasks);
+    }
+
+    private void UpdateOrb()
+    {
+        var now = _options.Time.GetUtcNow();
+        var running = Conversation.Where(c => c.IsRunning).ToList();
+        Orb = !_online ? OrbState.Offline
+            : _errorUntil > now ? OrbState.Error
+            : running.Any(c => c.Phase == CommandPhase.WaitingApproval) ? OrbState.WaitingApproval
+            : running.Any(c => c.Phase == CommandPhase.Executing) ? OrbState.Executing
+            : running.Count > 0 ? OrbState.Thinking
+            : OrbState.Idle;
+        if (Orb == OrbState.Error)
+        {
+            _ = Task.Delay(TimeSpan.FromSeconds(3.2)).ContinueWith(_ => _ui.Post(UpdateOrb), TaskScheduler.Default);
+        }
+    }
+
+    private static void Replace<T>(ObservableCollection<T> target, IReadOnlyList<T> items)
+    {
+        if (target.Count == items.Count && target.SequenceEqual(items))
+        {
+            return;
+        }
+
+        target.Clear();
+        foreach (var item in items)
+        {
+            target.Add(item);
+        }
+    }
+
+    private static string Plain(string description) => description.Trim().TrimEnd('?', '.');
+
+    private static string Short(string text)
+    {
+        var line = text.Split('\n')[0].Trim();
+        return line.Length > 48 ? line[..48] + "…" : line;
+    }
+
+    private static string Elapsed(TimeSpan span) =>
+        span.TotalSeconds < 60 ? $"{(int)span.TotalSeconds}s" : $"{(int)span.TotalMinutes}m {span.Seconds:00}s";
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _brain.Observer = null;
+        _approvals.Raised -= OnApprovalRaised;
+        _approvals.Resolved -= OnApprovalResolved;
+        _stop.Dispose();
+    }
+}

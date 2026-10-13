@@ -15,9 +15,9 @@ namespace Jarvis.Infrastructure.Llm;
 /// </summary>
 public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpan? requestTimeout = null) : ILlmClient
 {
-    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
+    public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(12);
 
-    public static readonly TimeSpan MaxRateLimitWait = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan MaxRateLimitWait = TimeSpan.FromSeconds(2);
 
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)

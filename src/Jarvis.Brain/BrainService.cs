@@ -1,9 +1,24 @@
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace Jarvis.Brain;
 
 /// <summary>The outcome of one user turn.</summary>
-public sealed record BrainReply(string Text, bool Halted, bool Failed, string? Model, int ToolCallsHandled);
+public sealed record BrainReply(string Text, bool Halted, bool Failed, string? Model, int ToolCallsHandled)
+{
+    /// <summary>"local" when the instant path answered without any model call, otherwise "llm".</summary>
+    public string Route { get; init; } = "llm";
+
+    /// <summary>For a local answer: whether the tool it ran succeeded. Null for a model answer.</summary>
+    public bool? LocalToolSucceeded { get; init; }
+}
+
+/// <summary>Sanitized timing of one command, for engineering diagnostics: the route, durations and counts. Never text, arguments or keys.</summary>
+public sealed record CommandTiming(string Route, string? Intent, long ParseMilliseconds, long TotalMilliseconds, int LlmCalls, long LlmMilliseconds, bool Failed)
+{
+    public string ToLine() =>
+        $"timing route={Route} intent={Intent ?? "-"} parse_ms={ParseMilliseconds} llm_calls={LlmCalls} llm_ms={LlmMilliseconds} total_ms={TotalMilliseconds} failed={Failed.ToString().ToLowerInvariant()}";
+}
 
 /// <summary>
 /// The JARVIS Brain: one conversation. A user message goes to the model together with the registered tools; the model answers or
@@ -15,6 +30,9 @@ public sealed record BrainReply(string Text, bool Halted, bool Failed, string? M
 public sealed class BrainService
 {
     public const int DefaultMaxToolSteps = 8;
+
+    /// <summary>The line shown for one step of a batch when the model could not be reached.</summary>
+    public const string StepUnavailable = "AI provider temporarily unavailable · الاتصال بخدمة الذكاء الاصطناعي غير متاح حالياً.";
 
     public const string SystemPrompt =
         "You are JARVIS, a personal assistant on the owner's Windows computer. Reply briefly in the owner's language (Arabic or English). " +
@@ -45,6 +63,47 @@ public sealed class BrainService
     private readonly List<ChatMessage> _history = [new(ChatRole.System, SystemPrompt)];
     private readonly Dictionary<string, string> _inFlight = [];
     private readonly object _gate = new();
+
+    /// <summary>A presentation layer's read-only view of what this Brain is doing. It never influences a decision.</summary>
+    public IBrainObserver? Observer { get; set; }
+
+    /// <summary>
+    /// The instant path. An unmistakable command is mapped to one existing tool call and answered without the model. It runs through
+    /// this same pipeline (registry, classification, approval, audit, runtime); a request is handled by exactly one path, never both.
+    /// </summary>
+    public ILocalIntentRouter? LocalRouter { get; set; }
+
+    /// <summary>Raised once per command with its sanitized timing.</summary>
+    public event Action<CommandTiming>? Timing;
+
+    private void RaiseTiming(CommandTiming timing)
+    {
+        try
+        {
+            Timing?.Invoke(timing);
+        }
+        catch (Exception)
+        {
+            // Diagnostics never change a command.
+        }
+    }
+
+    private void Notify(Action<IBrainObserver> report)
+    {
+        if (Observer is not { } observer)
+        {
+            return;
+        }
+
+        try
+        {
+            report(observer);
+        }
+        catch (Exception)
+        {
+            // An observer is presentation only: its failure must never reach a command.
+        }
+    }
 
     public BrainService(ILlmClient llm, ToolRegistry registry, IApprovalGate approval, int maxToolSteps = DefaultMaxToolSteps)
     {
@@ -95,36 +154,124 @@ public sealed class BrainService
         var mine = new List<ChatMessage> { new(ChatRole.User, userMessage) };
         using var scope = CommandScope.Begin(commandId);
         _registry.NotifyCommandStarted(commandId);
+        Notify(o => o.CommandStarted(commandId, userMessage, CommandOrigin.Current));
         var handled = 0;
         string? model = null;
-        var halted = false;
+        var clock = Stopwatch.StartNew();
+        long llmMilliseconds = 0;
+        var llmCalls = 0;
+        var batchReads = new Dictionary<string, ToolResult>(StringComparer.Ordinal);
 
-        try
+        BrainReply Conclude(BrainReply reply, string? intent = null, long parseMilliseconds = 0)
         {
+            Notify(o => o.CommandFinished(commandId, reply));
+            RaiseTiming(new CommandTiming(reply.Route, intent, parseMilliseconds, clock.ElapsedMilliseconds, llmCalls, llmMilliseconds, reply.Failed || reply.LocalToolSucceeded == false));
+            return reply;
+        }
+
+        // One recognized local command through the normal pipeline (registry, approval, audit, runtime). Null means "not handled here":
+        // the tool refused before changing anything (unknown or ambiguous name), so the model gets the text and can ask the owner.
+        async Task<(string Answer, bool Success)?> RunLocalAsync(LocalIntent intent)
+        {
+            if (_registry.Validate(new ToolCall("local", intent.Tool, intent.ArgumentsJson)) is not ToolValidation.Valid valid)
+            {
+                return null;
+            }
+
+            if (intent.FallbackOnRefusal && valid.Tool.Precheck is not null)
+            {
+                try
+                {
+                    if (await valid.Tool.Precheck(valid.Arguments, cancellationToken) is not null)
+                    {
+                        return null;
+                    }
+                }
+                catch (Exception failure) when (failure is not OperationCanceledException)
+                {
+                    return null;
+                }
+            }
+
+            // Inside one batch, asking the same read twice with nothing changed in between reuses the first answer.
+            var readOnly = valid.Tool.SafetyOf(valid.Arguments) == ToolSafety.ReadOnlySafe;
+            var cacheKey = intent.Tool + "|" + intent.ArgumentsJson;
+            ToolResult local;
+            if (readOnly && batchReads.TryGetValue(cacheKey, out var cached))
+            {
+                local = cached;
+            }
+            else
+            {
+                handled++;
+                var localCall = new ToolCall($"local-{commandId[..8]}-{handled}", intent.Tool, intent.ArgumentsJson);
+                local = ToolRegistry.Bound(await HandleAsync(commandId, localCall, cancellationToken));
+                if (!readOnly)
+                {
+                    batchReads.Clear();
+                }
+                else if (local.Success)
+                {
+                    batchReads[cacheKey] = local;
+                }
+            }
+
+            string answer;
+            try
+            {
+                answer = intent.Respond(local);
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                answer = local.Success ? "Done." : "I couldn't do that.";
+            }
+
+            return (answer, local.Success);
+        }
+
+        // The model loop for the messages in `mine`. Throws LlmException when the model cannot answer.
+        async Task<BrainReply> ModelAsync()
+        {
+            var steps = 0;
+            var halted = false;
             while (true)
             {
                 var visible = busyNote is null ? [.. snapshot, .. mine] : (IReadOnlyList<ChatMessage>)[.. snapshot, busyNote, .. mine];
-                var response = await _llm.CompleteAsync(visible, _registry.LlmDefinitions, cancellationToken);
+                Notify(o => o.Thinking(commandId));
+                var inference = Stopwatch.GetTimestamp();
+                llmCalls++;
+                LlmResponse response;
+                try
+                {
+                    // Waiting for a provider is idle time, not work: the execution slot is given back meanwhile, so a slow or degraded
+                    // model can never hold up an instant command (the same rule as waiting for an approval).
+                    response = await CommandScheduler.ReleaseWhileWaiting(() => _llm.CompleteAsync(visible, _registry.LlmDefinitions, cancellationToken));
+                }
+                finally
+                {
+                    llmMilliseconds += (long)Stopwatch.GetElapsedTime(inference).TotalMilliseconds;
+                }
+
                 model = response.Model ?? model;
 
                 if (response.ToolCalls.Count == 0)
                 {
                     var text = string.IsNullOrWhiteSpace(response.Content) ? throw new LlmException("The model returned no usable answer.") : response.Content;
                     mine.Add(new ChatMessage(ChatRole.Assistant, text));
-                    Commit(mine);
                     return new BrainReply(text, false, false, model, handled);
                 }
 
                 mine.Add(new ChatMessage(ChatRole.Assistant, response.Content, response.ToolCalls));
                 foreach (var call in response.ToolCalls)
                 {
-                    if (handled >= _maxToolSteps)
+                    if (steps >= _maxToolSteps)
                     {
                         halted = true;
                         mine.Add(new ChatMessage(ChatRole.Tool, ToolResult.Error("Not executed: the tool step limit for this request was reached.").Content, null, call.Id));
                         continue;
                     }
 
+                    steps++;
                     handled++;
                     var result = ToolRegistry.Bound(await HandleAsync(commandId, call, cancellationToken));
                     mine.Add(new ChatMessage(ChatRole.Tool, result.Content, null, call.Id));
@@ -135,15 +282,112 @@ public sealed class BrainService
                     var text = $"Execution halted: JARVIS reached the limit of {_maxToolSteps} tool steps for one request. " +
                                $"تم إيقاف التنفيذ: وصل JARVIS إلى الحد الأقصى ({_maxToolSteps}) من خطوات الأدوات لهذا الطلب.";
                     mine.Add(new ChatMessage(ChatRole.Assistant, text));
-                    Commit(mine);
                     return new BrainReply(text, true, false, model, handled);
                 }
             }
         }
+
+        try
+        {
+            // The instant path comes first: an unmistakable command, or an ordered batch of them, never waits for a model.
+            if (LocalRouter is { } router)
+            {
+                var parse = Stopwatch.StartNew();
+                LocalIntent? intent = null;
+                IReadOnlyList<LocalPlanStep>? plan = null;
+                try
+                {
+                    intent = router.TryRoute(userMessage);
+                    if (intent is null)
+                    {
+                        plan = new LocalCommandPlanner(router).Plan(userMessage);
+                    }
+                }
+                catch (Exception)
+                {
+                    intent = null;
+                    plan = null;
+                }
+
+                parse.Stop();
+                if (intent is not null && await RunLocalAsync(intent) is { } one)
+                {
+                    mine.Add(new ChatMessage(ChatRole.Assistant, one.Answer));
+                    Commit(mine);
+                    return Conclude(
+                        new BrainReply(one.Answer, false, false, null, handled) { Route = "local", LocalToolSucceeded = one.Success },
+                        intent.Name,
+                        parse.ElapsedMilliseconds);
+                }
+
+                if (plan is not null)
+                {
+                    // An ordered batch: one message, one command, steps in the order written, each on its own route. A step that waits
+                    // for an approval pauses the batch there (without holding a worker); the next steps run after the answer.
+                    mine.Clear();
+                    var rows = new List<string>();
+                    var names = new List<string>();
+                    var allLocal = true;
+                    var anySucceeded = false;
+                    var index = 0;
+                    foreach (var step in plan)
+                    {
+                        index++;
+                        var began = Stopwatch.GetTimestamp();
+                        string row;
+                        bool ok;
+                        string label;
+                        if (step.Intent is not null && await RunLocalAsync(step.Intent) is { } done)
+                        {
+                            mine.Add(new ChatMessage(ChatRole.User, step.Text));
+                            mine.Add(new ChatMessage(ChatRole.Assistant, done.Answer));
+                            (row, ok, label) = (done.Answer, done.Success, step.Intent.Name);
+                        }
+                        else
+                        {
+                            allLocal = false;
+                            var mark = mine.Count;
+                            mine.Add(new ChatMessage(ChatRole.User, step.Text));
+                            label = "llm";
+                            try
+                            {
+                                var answered = await ModelAsync();
+                                (row, ok) = (answered.Text, !answered.Failed);
+                            }
+                            catch (LlmException)
+                            {
+                                // Only this step failed: its messages are dropped and the later steps still run.
+                                mine.RemoveRange(mark, mine.Count - mark);
+                                (row, ok) = (StepUnavailable, false);
+                            }
+                        }
+
+                        if (label == "llm")
+                        {
+                            batchReads.Clear();
+                        }
+
+                        anySucceeded |= ok;
+                        rows.Add($"{index}. {row}");
+                        names.Add($"{label}:{(long)Stopwatch.GetElapsedTime(began).TotalMilliseconds}");
+                    }
+
+                    Commit(mine);
+                    return Conclude(
+                        new BrainReply(string.Join("\n", rows), false, false, model, handled) { Route = allLocal ? "local" : "batch", LocalToolSucceeded = anySucceeded },
+                        "batch[" + string.Join(",", names) + "]",
+                        parse.ElapsedMilliseconds);
+                }
+            }
+
+            var reply = await ModelAsync();
+            Commit(mine);
+            return Conclude(reply);
+        }
         catch (LlmException failure)
         {
             // The request did not complete; its messages are dropped so the conversation stays consistent and the owner can simply try again.
-            return new BrainReply(failure.Message, false, true, model, handled);
+            return Conclude(new BrainReply(failure.Message, false, true, model, handled));
         }
         finally
         {
@@ -165,6 +409,34 @@ public sealed class BrainService
     }
 
     private async Task<ToolResult> HandleAsync(string commandId, ToolCall call, CancellationToken cancellationToken)
+    {
+        if (Observer is null)
+        {
+            return await HandleCoreAsync(commandId, call, cancellationToken);
+        }
+
+        string description = call.Name;
+        if (_registry.Validate(call) is ToolValidation.Valid valid)
+        {
+            try
+            {
+                description = valid.Tool.Describe(valid.Arguments);
+            }
+            catch (Exception)
+            {
+                description = valid.Tool.Name;
+            }
+
+            var safety = valid.Tool.SafetyOf(valid.Arguments);
+            Notify(o => o.ToolStarted(commandId, valid.Tool.Name, description, safety));
+        }
+
+        var result = await HandleCoreAsync(commandId, call, cancellationToken);
+        Notify(o => o.ToolFinished(commandId, call.Name, description, result.Success, result.Content));
+        return result;
+    }
+
+    private async Task<ToolResult> HandleCoreAsync(string commandId, ToolCall call, CancellationToken cancellationToken)
     {
         var validation = _registry.Validate(call);
         if (validation is ToolValidation.Invalid invalid)

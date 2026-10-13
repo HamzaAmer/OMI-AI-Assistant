@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Jarvis.Brain;
 
 namespace Jarvis.Infrastructure.Computer;
 
@@ -121,6 +122,9 @@ public sealed class OperationProgress
     }
 
     public string Id { get; }
+
+    /// <summary>The command this operation runs for, or null. Lets a view attach the progress to its own command.</summary>
+    public string? CommandId { get; } = CommandScope.Current;
 
     public string Verb { get; }
 

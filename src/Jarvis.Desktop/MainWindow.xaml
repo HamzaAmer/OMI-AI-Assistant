@@ -1,0 +1,349 @@
+<Window x:Class="Jarvis.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Jarvis.Desktop"
+        xmlns:shell="clr-namespace:Jarvis.Shell;assembly=Jarvis.Shell"
+        Title="JARVIS" Width="1180" Height="780" MinWidth="920" MinHeight="600"
+        Background="{StaticResource BgBrush}" FontFamily="{StaticResource UiFont}" FontSize="13"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Ideal"
+        FlowDirection="{Binding ChromeFlowDirection}">
+    <Window.Resources>
+        <local:PathToImage x:Key="PathToImage" />
+        <local:FileNameOnly x:Key="FileNameOnly" />
+
+        <DataTemplate x:Key="ApprovalCard" DataType="{x:Type shell:ApprovalCardViewModel}">
+            <Border Background="#1A1608" BorderBrush="{Binding State, Converter={StaticResource ApprovalStateToBrush}}" BorderThickness="1" CornerRadius="12"
+                    Padding="16,14" Margin="0,10,0,0" MaxWidth="640" HorizontalAlignment="Left">
+                <StackPanel>
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource Caption}" FontWeight="SemiBold"
+                               Foreground="{Binding State, Converter={StaticResource ApprovalStateToBrush}}" />
+                    <TextBlock Text="{Binding Summary}" FontSize="15" Margin="0,6,0,0" FlowDirection="{Binding SummaryRtl, Converter={StaticResource RtlToFlow}}" />
+                    <TextBlock Text="{Binding Warning}" Style="{StaticResource Caption}" Margin="0,6,0,0"
+                               Visibility="{Binding Warning, Converter={StaticResource PresentToVisibility}}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0" Visibility="{Binding IsPending, Converter={StaticResource BoolToVisibility}}">
+                        <Button Content="{Binding ApproveLabel}" Command="{Binding ApproveCommand}" Style="{StaticResource ApproveButton}" />
+                        <Button Content="{Binding DenyLabel}" Command="{Binding DenyCommand}" Style="{StaticResource DenyButton}" Margin="10,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding StateText}" Margin="0,12,0,0" FontWeight="SemiBold"
+                               Foreground="{Binding State, Converter={StaticResource ApprovalStateToBrush}}"
+                               Visibility="{Binding IsPending, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="FileRow" DataType="{x:Type shell:FileResultItem}">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10"
+                    Padding="12,8" Margin="0,6,0,0" MaxWidth="720" HorizontalAlignment="Left">
+                <Grid FlowDirection="LeftToRight">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding Glyph}" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="{StaticResource AccentBrush}"
+                               VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        <TextBlock Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap">
+                            <Run Text="{Binding Location, Mode=OneWay}" /><Run Text="   " /><Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text="   " /><Run Text="{Binding ModifiedText, Mode=OneWay}" />
+                        </TextBlock>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Open folder" Style="{StaticResource LinkButton}" Click="OnOpenFolder" />
+                        <Button Content="Reveal" Style="{StaticResource LinkButton}" Click="OnReveal" />
+                        <Button Content="Copy path" Style="{StaticResource LinkButton}" Click="OnCopyPath" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CommandItem" DataType="{x:Type shell:CommandViewModel}">
+            <StackPanel Margin="0,0,0,20">
+                <Border HorizontalAlignment="Right" MaxWidth="640" Background="{StaticResource OwnerBubbleBrush}" CornerRadius="16,16,4,16" Padding="14,10"
+                        FlowDirection="{Binding OwnerRtl, Converter={StaticResource RtlToFlow}}">
+                    <StackPanel>
+                        <TextBlock Text="{Binding OwnerText}" FontSize="15" />
+                        <TextBlock Text="from Telegram" Style="{StaticResource Caption}" Margin="0,4,0,0"
+                                   Visibility="{Binding FromTelegram, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel Margin="6,8,0,0" HorizontalAlignment="Left" MaxWidth="640"
+                            Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}"
+                            FlowDirection="{Binding OwnerRtl, Converter={StaticResource RtlToFlow}}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding StatusLine}" Foreground="{StaticResource AccentBrush}" FontSize="12" VerticalAlignment="Center" />
+                        <Button Content="Cancel" Style="{StaticResource LinkButton}" Margin="10,0,0,0" Click="OnCancel"
+                                Visibility="{Binding CancelRequested, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+                    </StackPanel>
+                    <ProgressBar Style="{StaticResource ThinProgress}" Width="280" HorizontalAlignment="Left" Margin="0,6,0,0"
+                                 Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVisibility}}"
+                                 IsIndeterminate="{Binding ProgressPercent, Converter={StaticResource NullToIndeterminate}}"
+                                 Value="{Binding ProgressPercent, Converter={StaticResource NumberOrZero}, Mode=OneWay}" />
+                    <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Caption}" Margin="0,4,0,0"
+                               Visibility="{Binding ProgressText, Converter={StaticResource PresentToVisibility}}" />
+                </StackPanel>
+
+                <ItemsControl ItemsSource="{Binding Approvals}" ItemTemplate="{StaticResource ApprovalCard}" />
+
+                <ItemsControl ItemsSource="{Binding Files}" ItemTemplate="{StaticResource FileRow}" Margin="0,4,0,0" />
+
+                <Border Margin="0,10,0,0" HorizontalAlignment="Left" CornerRadius="10" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" ClipToBounds="True"
+                        Visibility="{Binding ScreenshotPath, Converter={StaticResource PresentToVisibility}}">
+                    <StackPanel>
+                        <Image Source="{Binding ScreenshotPath, Converter={StaticResource PathToImage}}" MaxWidth="560" MaxHeight="340" Stretch="Uniform" />
+                        <Button Content="Open image" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Margin="8,4,0,6" Click="OnOpenScreenshot" />
+                    </StackPanel>
+                </Border>
+
+                <Border Margin="0,10,0,0" HorizontalAlignment="Left" MaxWidth="720" Background="{StaticResource JarvisBubbleBrush}" CornerRadius="16,16,16,4"
+                        Padding="14,10" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                        Visibility="{Binding Reply, Converter={StaticResource PresentToVisibility}}"
+                        FlowDirection="{Binding ReplyRtl, Converter={StaticResource RtlToFlow}}">
+                    <TextBlock Text="{Binding Reply}" FontSize="15" LineHeight="23" />
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Top bar: identity, state and connection -->
+        <Border x:Name="TopBar" Grid.Row="0" Padding="22,10" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" FlowDirection="LeftToRight">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,0">
+                        <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{Binding Core.Ai, Converter={StaticResource StateToDot}}" />
+                        <TextBlock Text="{Binding Core.AiText}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,0"
+                                Visibility="{Binding ShowTelegramStatus, Converter={StaticResource BoolToVisibility}}">
+                        <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{Binding Core.Telegram, Converter={StaticResource StateToDot}}" />
+                        <TextBlock Text="{Binding Core.TelegramText}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <ToggleButton x:Name="SettingsToggle" IsChecked="{Binding SettingsOpen, Mode=TwoWay}" Width="38" Height="38" Background="Transparent"
+                                  BorderThickness="0" Foreground="{StaticResource DimBrush}" FontFamily="{StaticResource IconFont}" FontSize="16" Content="&#xE713;"
+                                  Cursor="Hand" ToolTip="Settings" />
+                </StackPanel>
+                <local:OrbControl x:Name="TopOrb" Width="46" Height="46" State="{Binding Core.Orb}" Reduced="{Binding ReducedMotion}" DockPanel.Dock="Left" />
+                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="JARVIS" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" />
+                    <TextBlock x:Name="StateLabel" Style="{StaticResource Caption}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="350" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Conversation -->
+            <Grid Grid.Column="0">
+                <ListBox x:Name="ConversationList" ItemsSource="{Binding Core.Conversation}" ItemTemplate="{StaticResource CommandItem}"
+                         ItemContainerStyle="{StaticResource PlainItem}" Background="Transparent" BorderThickness="0" Padding="26,18,26,10"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.ScrollUnit="Pixel" SelectionMode="Single" Focusable="False" />
+                <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+                    <local:OrbControl x:Name="BigOrb" Width="210" Height="210" State="{Binding Core.Orb}" Reduced="{Binding ReducedMotion}" />
+                    <TextBlock Text="How can I help?" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,4" />
+                    <TextBlock Text="اكتب بالعربية أو English" Style="{StaticResource Caption}" FontSize="13" HorizontalAlignment="Center" TextAlignment="Center" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Side panel -->
+            <ScrollViewer x:Name="SidePanel" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,18,22,10" FlowDirection="LeftToRight">
+                <StackPanel>
+                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.Tasks.Count, Converter={StaticResource PresentToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="ACTIVE" Style="{StaticResource SectionTitle}" />
+                            <ItemsControl ItemsSource="{Binding Core.Tasks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:ActiveTaskItem}">
+                                        <StackPanel Margin="0,0,0,10">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Elapsed}" Style="{StaticResource Caption}" Margin="8,0,0,0" />
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontWeight="SemiBold" />
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <ProgressBar Style="{StaticResource ThinProgress}" Margin="0,5,0,0"
+                                                         IsIndeterminate="{Binding Percent, Converter={StaticResource NullToIndeterminate}}"
+                                                         Value="{Binding Percent, Converter={StaticResource NumberOrZero}, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Panel}" DataContext="{Binding Core.Status.Snapshot}">
+                        <StackPanel>
+                            <TextBlock Text="THIS PC" Style="{StaticResource SectionTitle}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="86" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="CPU" Style="{StaticResource Caption}" Margin="0,0,0,10" />
+                                <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,10">
+                                    <TextBlock Text="{Binding CpuText}" />
+                                    <ProgressBar Style="{StaticResource ThinProgress}" Margin="0,3,0,0" Value="{Binding CpuPercent, Converter={StaticResource NumberOrZero}, Mode=OneWay}" />
+                                </StackPanel>
+                                <TextBlock Grid.Row="1" Text="Memory" Style="{StaticResource Caption}" Margin="0,0,0,10" />
+                                <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,10">
+                                    <TextBlock Text="{Binding RamLabel}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <ProgressBar Style="{StaticResource ThinProgress}" Margin="0,3,0,0" Value="{Binding RamPercent, Converter={StaticResource NumberOrZero}, Mode=OneWay}" />
+                                </StackPanel>
+                                <TextBlock Grid.Row="2" Text="Storage" Style="{StaticResource Caption}" Margin="0,0,0,10" />
+                                <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,10">
+                                    <TextBlock Text="{Binding StorageText}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <ProgressBar Style="{StaticResource ThinProgress}" Margin="0,3,0,0" Value="{Binding StoragePercent, Converter={StaticResource NumberOrZero}, Mode=OneWay}" />
+                                </StackPanel>
+                                <TextBlock Grid.Row="3" Text="Battery" Style="{StaticResource Caption}" Margin="0,0,0,6"
+                                           Visibility="{Binding BatteryText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding BatteryText}" Margin="0,0,0,6"
+                                           Visibility="{Binding BatteryText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="4" Text="Wi-Fi" Style="{StaticResource Caption}" Margin="0,0,0,6"
+                                           Visibility="{Binding WifiText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding WifiText}" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                           Visibility="{Binding WifiText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="5" Text="Bluetooth" Style="{StaticResource Caption}" Margin="0,0,0,6"
+                                           Visibility="{Binding BluetoothText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding BluetoothText}" Margin="0,0,0,6"
+                                           Visibility="{Binding BluetoothText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="6" Text="Volume" Style="{StaticResource Caption}" Margin="0,0,0,6"
+                                           Visibility="{Binding VolumeText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding VolumeText}" Margin="0,0,0,6"
+                                           Visibility="{Binding VolumeText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="7" Text="Brightness" Style="{StaticResource Caption}"
+                                           Visibility="{Binding BrightnessText, Converter={StaticResource PresentToVisibility}}" />
+                                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding BrightnessText}"
+                                           Visibility="{Binding BrightnessText, Converter={StaticResource PresentToVisibility}}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.Apps.Count, Converter={StaticResource PresentToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="APPS" Style="{StaticResource SectionTitle}" />
+                            <ItemsControl ItemsSource="{Binding Core.Apps}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:AppItem}">
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Application}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                <TextBlock Text="{Binding Title}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Content="&#xE8AD;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="12" ToolTip="Bring to front" Click="OnAppFocus" />
+                                                <Button Content="&#xE921;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="12" ToolTip="Minimize" Click="OnAppMinimize" />
+                                                <Button Content="&#xE922;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="12" ToolTip="Maximize" Click="OnAppMaximize" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.Activity.Count, Converter={StaticResource PresentToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="RECENT" Style="{StaticResource SectionTitle}" />
+                            <ItemsControl ItemsSource="{Binding Core.Activity}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:ActivityItem}">
+                                        <TextBlock Text="{Binding Text}" Style="{StaticResource Caption}" Foreground="{StaticResource TextBrush}" Margin="0,0,0,6" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- Composer -->
+        <Border x:Name="ComposerBar" Grid.Row="2" Padding="22,12,22,16" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Background="{StaticResource PanelBrush}">
+            <StackPanel>
+                <ItemsControl ItemsSource="{Binding Composer.Attachments}" Margin="0,0,0,8">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{StaticResource Panel2Brush}" CornerRadius="8" Padding="10,4" Margin="0,0,8,0" FlowDirection="LeftToRight">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE723;" FontFamily="{StaticResource IconFont}" Foreground="{StaticResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Converter={StaticResource FileNameOnly}}" TextTrimming="CharacterEllipsis" MaxWidth="260" TextWrapping="NoWrap" />
+                                    <Button Content="&#xE711;" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="10" Margin="6,0,0,0" Click="OnDetach" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" FlowDirection="LeftToRight">
+                        <Button Style="{StaticResource IconButton}" Content="&#xE723;" ToolTip="Attach a file" Click="OnAttach" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE720;" ToolTip="Voice (not available yet)" IsEnabled="False"
+                                Visibility="{Binding Core.VoiceAvailable, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                    <Border Grid.Column="1" Background="{StaticResource BgBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="14" Margin="8,0" Padding="14,8">
+                        <TextBox x:Name="ComposerBox" Text="{Binding Composer.Text, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap"
+                                 MinHeight="26" MaxHeight="150" VerticalScrollBarVisibility="Auto" Background="Transparent" BorderThickness="0"
+                                 Foreground="{StaticResource TextBrush}" CaretBrush="{StaticResource AccentBrush}" FontSize="15"
+                                 FlowDirection="{Binding Composer.Rtl, Converter={StaticResource RtlToFlow}}" PreviewKeyDown="OnComposerKeyDown" AllowDrop="True" />
+                    </Border>
+                    <Button Grid.Column="2" Content="Send" Style="{StaticResource AccentButton}" Command="{Binding Composer.SendCommand}" VerticalAlignment="Bottom"
+                            Height="40" MinWidth="86" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Settings (minimal) -->
+        <Popup IsOpen="{Binding SettingsOpen, Mode=TwoWay}" PlacementTarget="{Binding ElementName=SettingsToggle}" Placement="Bottom" StaysOpen="False"
+               AllowsTransparency="True">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="18" Width="290" Margin="0,6,0,0">
+                <StackPanel>
+                    <TextBlock Text="SETTINGS" Style="{StaticResource SectionTitle}" />
+                    <CheckBox Content="Minimize to tray when closed" IsChecked="{Binding MinimizeToTray, Mode=TwoWay}" />
+                    <CheckBox Content="Reduce motion" IsChecked="{Binding ReducedMotion, Mode=TwoWay}" />
+                    <CheckBox Content="Show Telegram status" IsChecked="{Binding ShowTelegramStatus, Mode=TwoWay}" />
+                    <CheckBox Content="Start JARVIS with Windows" IsChecked="{Binding StartAtLogin, Mode=TwoWay}" />
+                    <TextBlock Text="Language" Style="{StaticResource Caption}" Margin="0,12,0,4" />
+                    <ComboBox x:Name="LanguageBox" SelectionChanged="OnLanguageChanged">
+                        <ComboBoxItem Content="Auto" Tag="auto" />
+                        <ComboBoxItem Content="العربية" Tag="ar" />
+                        <ComboBoxItem Content="English" Tag="en" />
+                    </ComboBox>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</Window>

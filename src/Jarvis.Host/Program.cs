@@ -45,6 +45,13 @@ public static class Program
 
         if (args is ["telegram"])
         {
+            using var instance = RuntimeInstanceLock.TryAcquire(LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable));
+            if (instance is null)
+            {
+                Console.Error.WriteLine("Another JARVIS runtime (the desktop app or another host) is already running for this profile.");
+                return 3;
+            }
+
             WarmUpApplicationCatalog();
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };

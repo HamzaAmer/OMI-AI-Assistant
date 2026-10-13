@@ -4,6 +4,13 @@ using Jarvis.Infrastructure.Computer;
 
 namespace Jarvis.Infrastructure.Telegram;
 
+public enum TelegramLinkState
+{
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
 /// <summary>
 /// The owner's Telegram chat as a transport for the one JARVIS Brain. Only the numeric Telegram user id of the owner (in a private
 /// chat) is ever served; every other update is silently ignored: no reply, no Brain turn, no tool, no machine information.
@@ -34,6 +41,23 @@ public sealed class TelegramTransport(
         "Anything that changes the computer needs your Approve tap first.\n/help shows this message.";
 
     private readonly ConcurrentDictionary<Task, byte> _inFlight = new();
+    private TelegramLinkState _link = TelegramLinkState.Connecting;
+
+    /// <summary>Whether the update loop currently reaches Telegram. Presentation only.</summary>
+    public TelegramLinkState Link
+    {
+        get => _link;
+        private set
+        {
+            if (_link != value)
+            {
+                _link = value;
+                LinkChanged?.Invoke(value);
+            }
+        }
+    }
+
+    public event Action<TelegramLinkState>? LinkChanged;
 
     /// <summary>Long-polls Telegram until cancelled. Transient errors are logged by type only and retried with a growing pause.</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -45,6 +69,7 @@ public sealed class TelegramTransport(
             try
             {
                 var updates = await api.GetUpdatesAsync(offset, 30, cancellationToken);
+                Link = TelegramLinkState.Connected;
                 pause = TimeSpan.FromSeconds(1);
                 foreach (var update in updates)
                 {
@@ -59,6 +84,7 @@ public sealed class TelegramTransport(
             catch (Exception failure)
             {
                 // Only the type is logged: messages from the HTTP stack could contain the request URL.
+                Link = TelegramLinkState.Disconnected;
                 log.WriteLine($"Telegram connection problem ({failure.GetType().Name}); retrying in {pause.TotalSeconds:0}s.");
                 try
                 {
@@ -212,6 +238,7 @@ public sealed class TelegramTransport(
 
     private async Task RunCommandAsync(string text, CancellationToken cancellationToken)
     {
+        using var origin = CommandOrigin.Begin(CommandOrigin.Telegram);
         using var typing = KeepTyping(cancellationToken);
         BrainReply reply;
         try

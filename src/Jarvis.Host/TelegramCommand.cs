@@ -51,7 +51,8 @@ public static class TelegramCommand
         var scheduler = new CommandScheduler(IntSetting(getEnvironmentVariable, "JARVIS_MAX_CONCURRENT_COMMANDS", 6, 1, 32));
         var llm = chain[0];
         var llmClient = new BoundedLlmClient(LlmClientFactory.CreateChain(chain, createLlm, line => output.WriteLine(line)), IntSetting(getEnvironmentVariable, "JARVIS_MAX_CONCURRENT_LLM_CALLS", 2, 1, 8));
-        var brain = new BrainService(llmClient, registry, new SlotReleasingApprovalGate(gate));
+        var brain = new BrainService(llmClient, registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
+        brain.Timing += timing => output.WriteLine(timing.ToLine());
         var transport = new TelegramTransport(api, telegram.OwnerUserId, brain, gate, store, registry, time, output, scheduler, computer);
         observed.Executed += transport.OnExecutedAsync;
 

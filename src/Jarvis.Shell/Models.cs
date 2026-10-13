@@ -1,0 +1,448 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Input;
+
+namespace Jarvis.Shell;
+
+/// <summary>Marshals presentation updates onto the UI thread. The WPF shell supplies a Dispatcher-backed one; tests run inline.</summary>
+public interface IShellDispatcher
+{
+    void Post(Action action);
+}
+
+public sealed class ImmediateDispatcher : IShellDispatcher
+{
+    public void Post(Action action) => action();
+}
+
+public abstract class Observable : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    protected bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        return true;
+    }
+
+    protected void Raise([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed class RelayCommand(Action<object?> execute, Func<object?, bool>? canExecute = null) : ICommand
+{
+    public event EventHandler? CanExecuteChanged;
+
+    public bool CanExecute(object? parameter) => canExecute?.Invoke(parameter) ?? true;
+
+    public void Execute(object? parameter) => execute(parameter);
+
+    public void Refresh() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
+}
+
+/// <summary>Which way a text runs. Arabic and Hebrew text is right-to-left; everything else, including mixed text led by Latin, is left-to-right.</summary>
+public static class TextDirection
+{
+    public static bool IsRightToLeft(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        foreach (var ch in text)
+        {
+            if (IsStrongRtl(ch))
+            {
+                return true;
+            }
+
+            if (char.IsLetter(ch))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsStrongRtl(char ch) =>
+        ch is >= '֐' and <= 'ࣿ' || ch is >= 'יִ' and <= '﷿' || ch is >= 'ﹰ' and <= '﻿';
+}
+
+public enum CommandPhase
+{
+    Accepted,
+    Thinking,
+    Executing,
+    WaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// <summary>What the central JARVIS visual shows. Listening, Transcribing and Speaking are reserved for the future voice system.</summary>
+public enum OrbState
+{
+    Offline,
+    Idle,
+    Thinking,
+    Executing,
+    WaitingApproval,
+    Error,
+    Listening,
+    Transcribing,
+    Speaking,
+}
+
+public enum ApprovalCardState
+{
+    Pending,
+    Approved,
+    Denied,
+    Expired,
+}
+
+public enum AiAvailability
+{
+    Available,
+    Degraded,
+    Unavailable,
+}
+
+public enum TelegramStatus
+{
+    NotConfigured,
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+/// <summary>
+/// An approval as the desktop shows it. Its buttons are the only way to decide it, and they call the same approval authority that
+/// Telegram's buttons call: the card never decides anything itself, and once it is no longer pending it cannot be changed.
+/// </summary>
+public sealed class ApprovalCardViewModel : Observable
+{
+    private readonly Func<string, bool, bool> _decide;
+    private ApprovalCardState _state = ApprovalCardState.Pending;
+
+    public ApprovalCardViewModel(string id, string summary, string? warning, DateTimeOffset expiresAt, Func<string, bool, bool> decide, bool arabic = false)
+    {
+        Arabic = arabic;
+        Id = id;
+        Summary = summary;
+        Warning = warning;
+        ExpiresAt = expiresAt;
+        _decide = decide;
+        ApproveCommand = new RelayCommand(_ => Decide(true), _ => IsPending);
+        DenyCommand = new RelayCommand(_ => Decide(false), _ => IsPending);
+    }
+
+    public string Id { get; }
+
+    public bool Arabic { get; }
+
+    public string Title => Arabic ? "يريد JARVIS أن:" : "JARVIS wants to:";
+
+    public string ApproveLabel => Arabic ? "موافق" : "Approve";
+
+    public string DenyLabel => Arabic ? "رفض" : "Deny";
+
+    public string Summary { get; }
+
+    public bool SummaryRtl => TextDirection.IsRightToLeft(Summary);
+
+    public string? Warning { get; }
+
+    public DateTimeOffset ExpiresAt { get; }
+
+    public RelayCommand ApproveCommand { get; }
+
+    public RelayCommand DenyCommand { get; }
+
+    public ApprovalCardState State
+    {
+        get => _state;
+        private set
+        {
+            if (Set(ref _state, value))
+            {
+                Raise(nameof(IsPending));
+                Raise(nameof(StateText));
+                ApproveCommand.Refresh();
+                DenyCommand.Refresh();
+            }
+        }
+    }
+
+    public bool IsPending => _state == ApprovalCardState.Pending;
+
+    public string StateText => (_state, Arabic) switch
+    {
+        (ApprovalCardState.Approved, true) => "تمت الموافقة",
+        (ApprovalCardState.Approved, false) => "Approved",
+        (ApprovalCardState.Denied, true) => "تم الرفض",
+        (ApprovalCardState.Denied, false) => "Denied",
+        (ApprovalCardState.Expired, true) => "انتهت المهلة",
+        (ApprovalCardState.Expired, false) => "Expired",
+        (_, true) => "بانتظار قرارك",
+        _ => "Waiting for you",
+    };
+
+    /// <summary>Takes the final state reported by the approval authority (from any surface). Only a pending card can change.</summary>
+    internal void Resolve(ApprovalCardState state)
+    {
+        if (_state == ApprovalCardState.Pending && state != ApprovalCardState.Pending)
+        {
+            State = state;
+        }
+    }
+
+    private void Decide(bool approve)
+    {
+        if (!IsPending)
+        {
+            return;
+        }
+
+        if (_decide(Id, approve))
+        {
+            Resolve(approve ? ApprovalCardState.Approved : ApprovalCardState.Denied);
+        }
+    }
+}
+
+/// <summary>A file or folder shown as a result. The internal result id is never part of it.</summary>
+public sealed record FileResultItem(string Name, string Location, string FullPath, string SizeText, string ModifiedText, string Kind, bool IsFolder)
+{
+    public string Glyph => IsFolder ? "" : Kind switch
+    {
+        "image" => "",
+        "video" => "",
+        "audio" => "",
+        "archive" => "",
+        "program" => "",
+        _ => "",
+    };
+}
+
+/// <summary>One owner request and everything that belongs to it: its lifecycle, its approvals, its results and its reply.</summary>
+public sealed class CommandViewModel : Observable
+{
+    private CommandPhase _phase = CommandPhase.Accepted;
+    private string? _activity;
+    private string? _reply;
+    private int? _progressPercent;
+    private string? _progressText;
+    private string? _screenshotPath;
+    private bool _cancelRequested;
+
+    public CommandViewModel(string ownerText, string origin, DateTimeOffset startedAt)
+    {
+        OwnerText = ownerText;
+        Origin = origin;
+        StartedAt = startedAt;
+    }
+
+    /// <summary>What the owner typed (or sent). Shown until the command is accepted and after.</summary>
+    public string OwnerText { get; }
+
+    public bool OwnerRtl => TextDirection.IsRightToLeft(OwnerText);
+
+    public string Origin { get; }
+
+    public bool FromTelegram => Origin == "telegram";
+
+    public DateTimeOffset StartedAt { get; }
+
+    /// <summary>Internal Brain command id. Never displayed.</summary>
+    internal string? BrainCommandId { get; set; }
+
+    internal Action? CancelAction { get; set; }
+
+    public CommandPhase Phase
+    {
+        get => _phase;
+        internal set
+        {
+            if (Set(ref _phase, value))
+            {
+                Raise(nameof(IsFinished));
+                Raise(nameof(IsRunning));
+                Raise(nameof(PhaseText));
+                Raise(nameof(StatusLine));
+                Raise(nameof(ShowProgress));
+            }
+        }
+    }
+
+    public bool IsFinished => _phase is CommandPhase.Completed or CommandPhase.Failed or CommandPhase.Cancelled;
+
+    /// <summary>The lifecycle state in the owner's language (Arabic for an Arabic command).</summary>
+    public string PhaseText => (_phase, OwnerRtl) switch
+    {
+        (CommandPhase.Accepted, true) => "تم الاستلام",
+        (CommandPhase.Thinking, true) => "يفكّر…",
+        (CommandPhase.Executing, true) => "ينفّذ…",
+        (CommandPhase.WaitingApproval, true) => "بانتظار موافقتك",
+        (CommandPhase.Completed, true) => "اكتمل",
+        (CommandPhase.Failed, true) => "تعذّر",
+        (CommandPhase.Cancelled, true) => "أُلغي",
+        (CommandPhase.Accepted, false) => "Accepted",
+        (CommandPhase.Thinking, false) => "Thinking…",
+        (CommandPhase.Executing, false) => "Working…",
+        (CommandPhase.WaitingApproval, false) => "Waiting for your approval",
+        (CommandPhase.Completed, false) => "Done",
+        (CommandPhase.Failed, false) => "Failed",
+        _ => "Cancelled",
+    };
+
+    /// <summary>What to show under the message while it runs: what it is doing, or its state.</summary>
+    public string StatusLine => string.IsNullOrEmpty(_activity) || _phase == CommandPhase.WaitingApproval
+        ? PhaseText
+        : PhaseText.TrimEnd('…') + " · " + _activity;
+
+    /// <summary>Whether the working indicator shows: a command that is waiting for the owner is not "busy".</summary>
+    public bool ShowProgress => IsRunning && _phase != CommandPhase.WaitingApproval;
+
+    /// <summary>How many real changes (not reads) this command has already carried out. Lets a late failure be reported honestly.</summary>
+    internal int ChangesDone { get; set; }
+
+    public bool IsRunning => !IsFinished;
+
+    /// <summary>A short human description of what is happening right now, or null.</summary>
+    public string? Activity
+    {
+        get => _activity;
+        internal set
+        {
+            if (Set(ref _activity, value))
+            {
+                Raise(nameof(StatusLine));
+            }
+        }
+    }
+
+    public string? Reply
+    {
+        get => _reply;
+        internal set
+        {
+            if (Set(ref _reply, value))
+            {
+                Raise(nameof(ReplyRtl));
+            }
+        }
+    }
+
+    public bool ReplyRtl => TextDirection.IsRightToLeft(_reply);
+
+    /// <summary>Real progress (a file copy, an archive), or null when none is reported: the UI then shows an indeterminate state.</summary>
+    public int? ProgressPercent
+    {
+        get => _progressPercent;
+        internal set => Set(ref _progressPercent, value);
+    }
+
+    public string? ProgressText
+    {
+        get => _progressText;
+        internal set => Set(ref _progressText, value);
+    }
+
+    public string? ScreenshotPath
+    {
+        get => _screenshotPath;
+        internal set => Set(ref _screenshotPath, value);
+    }
+
+    public bool CancelRequested
+    {
+        get => _cancelRequested;
+        internal set => Set(ref _cancelRequested, value);
+    }
+
+    public ObservableCollection<ApprovalCardViewModel> Approvals { get; } = [];
+
+    public ObservableCollection<FileResultItem> Files { get; } = [];
+
+    public void Cancel()
+    {
+        if (IsRunning && !CancelRequested)
+        {
+            CancelRequested = true;
+            CancelAction?.Invoke();
+        }
+    }
+}
+
+public sealed record ActiveTaskItem(string Key, string Title, string Detail, int? Percent, string Elapsed, bool WaitingForApproval);
+
+public sealed record ActivityItem(string Text, bool Success, DateTimeOffset At);
+
+public sealed record AppItem(string Application, string Title, string WindowId, bool Active, string State);
+
+/// <summary>A compact reading of the machine. Anything not supported on this device is null and simply not shown.</summary>
+public sealed record StatusSnapshot
+{
+    public double? CpuPercent { get; init; }
+
+    public double? RamPercent { get; init; }
+
+    public string? RamText { get; init; }
+
+    public string? StorageText { get; init; }
+
+    public double? StoragePercent { get; init; }
+
+    public int? BatteryPercent { get; init; }
+
+    public bool? Charging { get; init; }
+
+    public string? WifiText { get; init; }
+
+    public bool? BluetoothOn { get; init; }
+
+    public int? VolumePercent { get; init; }
+
+    public bool? Muted { get; init; }
+
+    public int? BrightnessPercent { get; init; }
+
+    // Ready-to-show texts. A value that is not available on this device is null, so its row is simply not shown.
+    public string? CpuText => CpuPercent is { } c ? $"{c:0}%" : null;
+
+    public string? RamLabel => RamPercent is { } r ? $"{r:0}%" + (RamText is null ? string.Empty : "  ·  " + RamText) : null;
+
+    public string? BatteryText => BatteryPercent is { } b ? $"{b}%" + (Charging == true ? "  ⚡" : string.Empty) : null;
+
+    public string? BluetoothText => BluetoothOn is { } on ? (on ? "On" : "Off") : null;
+
+    public string? VolumeText => VolumePercent is { } v ? (Muted == true ? "Muted" : $"{v}%") : null;
+
+    public string? BrightnessText => BrightnessPercent is { } l ? $"{l}%" : null;
+}
+
+public sealed class StatusViewModel : Observable
+{
+    private StatusSnapshot _snapshot = new();
+
+    public StatusSnapshot Snapshot
+    {
+        get => _snapshot;
+        private set
+        {
+            _snapshot = value;
+            Raise(nameof(Snapshot));
+        }
+    }
+
+    public void Apply(StatusSnapshot snapshot) => Snapshot = snapshot;
+}
