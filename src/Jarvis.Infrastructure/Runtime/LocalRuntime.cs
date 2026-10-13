@@ -45,7 +45,8 @@ public sealed class LocalRuntime
             ? configured
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JARVIS");
 
-    public static LocalRuntime Create(string dataDirectory, IProcessOperations? processes = null, int? ownProcessId = null, IApplicationCatalog? applications = null, DesktopControl? desktop = null)
+    public static LocalRuntime Create(string dataDirectory, IProcessOperations? processes = null, int? ownProcessId = null, IApplicationCatalog? applications = null, DesktopControl? desktop = null,
+        SystemControl.ISystemBackend? system = null)
     {
         var catalog = applications ?? ApplicationCatalog.Default;
         var desk = desktop ?? DesktopControl.Default;
@@ -68,14 +69,14 @@ public sealed class LocalRuntime
         var tasks = new TaskLifecycleService(
             store, clock, ids, new LocalReadinessPort(ledger), new SqliteRequirementQuery(store), new LocalExecutorAssignment(), events, environment);
         var operations = new OperationWorkflowService(store, store, clock, ids, events, environment);
-        var runtime = new LocalCapabilityRuntime(processes ?? new SystemProcessOperations(), journal, ledger, ownProcessId ?? Environment.ProcessId, catalog, desk);
+        var runtime = new LocalCapabilityRuntime(processes ?? new SystemProcessOperations(), journal, ledger, ownProcessId ?? Environment.ProcessId, catalog, desk, system);
         var execution = new ProtectedCapabilityExecutionService(
             store, store, store, invocations, new JsonlAuditLog(auditPath), new LocalOwnerPolicy(ledger, catalog, desk), runtime, clock, ids, events, environment);
 
         return new LocalRuntime
         {
             Executor = new ProtectedActionService(
-                tasks, operations, execution, new TaskClosureService(store, store, new JournalAttemptResultPort(journal), clock, ids, events, environment), ledger, invocations, ids, catalog, desk),
+                tasks, operations, execution, new TaskClosureService(store, store, new JournalAttemptResultPort(journal), clock, ids, events, environment), ledger, invocations, ids, catalog, desk, system),
             Store = store,
             Journal = journal,
             Ledger = ledger,

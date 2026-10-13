@@ -1,5 +1,6 @@
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Desktop;
+using Jarvis.Infrastructure.SystemControl;
 
 namespace Jarvis.Infrastructure.Runtime;
 
@@ -61,6 +62,13 @@ public sealed class ActionClassifier(IApplicationCatalog catalog, DesktopControl
                 return desktop.ResolveElement(invocation.ElementPart) is ElementResolution.Found slider && slider.Element.Patterns.HasFlag(UiPatterns.RangeValue)
                     ? ToDecision(UiRiskPolicy.ClassifyRange(slider.Element))
                     : new ActionDecision(ActionClass.Deny, "That slider isn't available right now.");
+            case LocalCapabilityKind.SystemControl:
+                // A closed set of typed actions: the risk comes from the action itself, never from anything the model said.
+                return SystemAction.TryParse(invocation.Name) is { } system
+                    ? system.Risk == SystemRisk.LowRisk
+                        ? new ActionDecision(ActionClass.LowRisk, "A routine system setting.")
+                        : new ActionDecision(ActionClass.ApprovalRequired, "This changes the system, so it needs your approval.")
+                    : new ActionDecision(ActionClass.Deny, "That is not a supported system action.");
             default:
                 return new ActionDecision(ActionClass.Deny, "Unsupported action.");
         }

@@ -27,7 +27,7 @@ public sealed class BrainService
         "صغّر / كبّر / رجّع mean minimize / maximize / restore. Pass names as the owner said them. If several things match, ask which one " +
         "and never guess; use scope all only when the owner explicitly asks for all windows. To act inside an application, look with " +
         "inspect_window_ui or find_ui_element, then use invoke_ui_element or set_ui_text with the element id or the control's name; never " +
-        "invent an id. If something is not found or has changed, look again. Typing never sends or submits anything. scroll_ui moves a view (انزل/طلع); set_ui_range sets sliders such as volume by percent. " +
+        "invent an id. If something is not found or has changed, look again. Typing never sends or submits anything. scroll_ui moves a view (انزل/طلع); set_ui_range sets an application's own sliders. The PC itself has its own tools: set_volume, set_brightness, set_radio (Wi-Fi/Bluetooth), clipboard, notification, power_action; read the clipboard only when asked. " +
         "A denial, failure or refusal earlier in the conversation never decides a new request: whenever the owner asks for an action again, " +
         "call the tool again, because every action request needs its own approval from the owner. " +
         "Several requests can be in progress at once; each is independent. Do not wait for or repeat another request's work. " +

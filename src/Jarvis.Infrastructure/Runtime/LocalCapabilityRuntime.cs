@@ -4,6 +4,7 @@ using Jarvis.Core.Failure;
 using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Desktop;
+using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Windows;
 
 namespace Jarvis.Infrastructure.Runtime;
@@ -24,8 +25,10 @@ public sealed class LocalCapabilityRuntime(
     OwnerApprovalLedger ledger,
     int ownProcessId,
     IApplicationCatalog catalog,
-    DesktopControl? desktopControl = null) : ICapabilityRuntimePort
+    DesktopControl? desktopControl = null,
+    ISystemBackend? systemBackend = null) : ICapabilityRuntimePort
 {
+    private readonly ISystemBackend _system = systemBackend ?? WindowsSystemBackend.Default;
     private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
     private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default);
 
@@ -103,9 +106,45 @@ public sealed class LocalCapabilityRuntime(
                     : (Window(_desktop.Operate(invocation.ElementPart, UiOperation.Scroll, invocation.TextPart), "ui-scrolled"), evidence);
             case LocalCapabilityKind.SetUiRange:
                 return (Window(_desktop.Operate(invocation.ElementPart, UiOperation.SetRange, invocation.TextPart), "ui-range-set"), evidence);
+            case LocalCapabilityKind.SystemControl:
+                return SystemAction.TryParse(invocation.Name) is { } system ? (RunSystem(system), evidence) : (Refused(), evidence);
             default:
                 return (Refused(), evidence);
         }
+    }
+
+    /// <summary>
+    /// Runs one typed system action and reports only what really happened: a refusal or an unsupported device is a failure, never a
+    /// success. Nothing here takes a command line, a path or a query.
+    /// </summary>
+    private ExecutionResult RunSystem(SystemAction action)
+    {
+        var result = action.Operation switch
+        {
+            SystemOperation.VolumeSet => _system.SetVolume(action.Amount),
+            SystemOperation.VolumeChange => _system.GetAudio() is { } audio ? _system.SetVolume(Math.Clamp(audio.Percent + action.Amount, 0, 100)) : SystemResult.NotSupported,
+            SystemOperation.Mute => _system.SetMuted(true),
+            SystemOperation.Unmute => _system.SetMuted(false),
+            SystemOperation.BrightnessSet => _system.SetBrightness(action.Amount),
+            SystemOperation.BrightnessChange => _system.GetBrightness() is { Supported: true } light
+                ? _system.SetBrightness(Math.Clamp(light.Percent + action.Amount, 0, 100))
+                : SystemResult.NotSupported,
+            SystemOperation.WifiOn => _system.SetRadioAsync(true, true).GetAwaiter().GetResult(),
+            SystemOperation.WifiOff => _system.SetRadioAsync(true, false).GetAwaiter().GetResult(),
+            SystemOperation.BluetoothOn => _system.SetRadioAsync(false, true).GetAwaiter().GetResult(),
+            SystemOperation.BluetoothOff => _system.SetRadioAsync(false, false).GetAwaiter().GetResult(),
+            SystemOperation.ClipboardSet => _system.WriteClipboard(action.Text),
+            SystemOperation.ClipboardClear => _system.ClearClipboard(),
+            SystemOperation.Notify => _system.ShowNotification(action.Title, action.Text),
+            SystemOperation.Lock => _system.Power(PowerKind.Lock),
+            SystemOperation.Sleep => _system.Power(PowerKind.Sleep),
+            SystemOperation.Hibernate => _system.Power(PowerKind.Hibernate),
+            SystemOperation.Restart => _system.Power(PowerKind.Restart),
+            _ => _system.Power(PowerKind.Shutdown),
+        };
+        return result == SystemResult.Done
+            ? ExecutionResult.Success(externalEffect: ExternalEffectStatus.Create("system-changed"))
+            : ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("no-effect"));
     }
 
     /// <summary>Maps what the desktop did to the Application's execution result. Every outcome here is a known one: nothing is guessed.</summary>

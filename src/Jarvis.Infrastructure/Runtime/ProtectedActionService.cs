@@ -8,6 +8,7 @@ using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Desktop;
+using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Platform;
 using Jarvis.Infrastructure.Windows;
 
@@ -31,8 +32,10 @@ public sealed class ProtectedActionService(
     SqliteInvocationStore invocations,
     IIdentityGenerator identities,
     IApplicationCatalog catalog,
-    DesktopControl? desktopControl = null) : IReversibleActionExecutor
+    DesktopControl? desktopControl = null,
+    ISystemBackend? systemBackend = null) : IReversibleActionExecutor
 {
+    private readonly ISystemBackend _system = systemBackend ?? WindowsSystemBackend.Default;
     private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
     private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default);
 
@@ -147,8 +150,15 @@ public sealed class ProtectedActionService(
             LocalCapabilityKind.CloseAllWindows => invocation.ApplicationAndCount?.Application,
             LocalCapabilityKind.InvokeUiElement => WindowOfElement(invocation.Name)?.Application,
             LocalCapabilityKind.SetUiText or LocalCapabilityKind.ScrollUi or LocalCapabilityKind.SetUiRange => WindowOfElement(invocation.ElementPart)?.Application,
+            LocalCapabilityKind.SystemControl => null,
             _ => _desktop.WindowById(invocation.Name)?.Application,
         };
+        if (invocation.Kind == LocalCapabilityKind.SystemControl && SystemAction.TryParse(invocation.Name) is { } system)
+        {
+            // Changes to the same system resource take turns; different resources (volume and clipboard, say) run side by side.
+            return system.ResourceKey;
+        }
+
         return "app:" + ApplicationCatalog.Normalize(application ?? "other");
     }
 
@@ -192,6 +202,40 @@ public sealed class ProtectedActionService(
         return candidates.Select(_desktop.BlockingDialog).FirstOrDefault(text => text is not null);
     }
 
+    /// <summary>The state after a system change, read back from Windows, so the answer is what really is and not what was asked.</summary>
+    private string? ReadBack(SystemAction action)
+    {
+        switch (action.Operation)
+        {
+            case SystemOperation.VolumeSet or SystemOperation.VolumeChange or SystemOperation.Mute or SystemOperation.Unmute:
+                return _system.GetAudio() is { } audio ? $"volume {audio.Percent}%{(audio.Muted ? ", muted" : string.Empty)}" : null;
+            case SystemOperation.BrightnessSet or SystemOperation.BrightnessChange:
+                // The panel fades and Windows can report a stale value for a moment: report the first value that holds still.
+                var reading = _system.GetBrightness();
+                for (var attempt = 0; attempt < 6 && reading.Supported; attempt++)
+                {
+                    Thread.Sleep(300);
+                    var next = _system.GetBrightness();
+                    if (next == reading)
+                    {
+                        break;
+                    }
+
+                    reading = next;
+                }
+
+                return reading.Supported ? $"brightness {reading.Percent}%" : null;
+            case SystemOperation.WifiOn or SystemOperation.WifiOff or SystemOperation.BluetoothOn or SystemOperation.BluetoothOff:
+                var network = _system.GetNetworkAsync().GetAwaiter().GetResult();
+                var wifi = action.Operation is SystemOperation.WifiOn or SystemOperation.WifiOff;
+                return $"{(wifi ? "Wi-Fi" : "Bluetooth")} is {((wifi ? network.Wifi : network.Bluetooth).On ? "on" : "off")}";
+            case SystemOperation.ClipboardSet:
+                return $"copied {action.Text.Length} characters";
+            default:
+                return null;
+        }
+    }
+
     private static string TaskState(TaskLifecycleResult? closed) => closed switch
     {
         TaskLifecycleResult.Closed done => done.Task.State.Name,
@@ -202,6 +246,21 @@ public sealed class ProtectedActionService(
 
     private ToolResult Outcome(Jarvis.Core.Failure.ExecutionResult execution, LocalCapabilityInvocation invocation, string? audit, string completion, string task, bool? ready = null)
     {
+        if (invocation.Kind == LocalCapabilityKind.SystemControl && SystemAction.TryParse(invocation.Name) is { } system)
+        {
+            if (execution.IsSuccess)
+            {
+                return ReadBack(system) is { } state
+                    ? ToolResult.Ok(new { status = "success", action = system.Describe, state, recorded = completion, task, audit })
+                    : ToolResult.Ok(new { status = "success", action = system.Describe, recorded = completion, task, audit });
+            }
+
+            if (!execution.IsUnknownOutcome)
+            {
+                return ToolResult.Error("Windows refused that, or this device cannot do it. Nothing was changed.");
+            }
+        }
+
         if (execution.IsSuccess)
         {
             return ready is { } windowReady

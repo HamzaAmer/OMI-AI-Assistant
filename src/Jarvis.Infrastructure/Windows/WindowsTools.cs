@@ -3,6 +3,7 @@ using Jarvis.Brain;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Desktop;
+using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Runtime;
 
 namespace Jarvis.Infrastructure.Windows;
@@ -55,7 +56,8 @@ public static class WindowsTools
         IProcessOperations? processes = null,
         int? ownProcessId = null,
         IApplicationCatalog? applications = null,
-        DesktopControl? desktop = null)
+        DesktopControl? desktop = null,
+        ISystemBackend? system = null)
     {
         ArgumentNullException.ThrowIfNull(systemStatus);
         ArgumentNullException.ThrowIfNull(reversibleActions);
@@ -216,6 +218,7 @@ public static class WindowsTools
                 (args, _) => Task.FromResult(TerminationGuard.Check(args.GetString("name"), ops.Snapshot(), ownPid, catalog).Refusal)),
 
             .. DesktopTools.Create(desk, classifier, catalog, reversibleActions),
+            .. SystemTools.Create(system ?? WindowsSystemBackend.Default, reversibleActions),
         ]);
 
         // Per-command targets: the desktop keeps each command's current application and window separately.

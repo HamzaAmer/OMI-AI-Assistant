@@ -785,6 +785,6 @@ public class TokenBudgetTests
         }
 
         Assert.True(prompt < 2_400, $"system prompt is {prompt} characters");
-        Assert.True(tools < 7_500, $"tool definitions are {tools} characters");
+        Assert.True(tools < 9_000, $"tool definitions are {tools} characters");
     }
 }

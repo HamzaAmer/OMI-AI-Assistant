@@ -55,7 +55,7 @@ internal sealed class Harness : IDisposable
     public readonly ToolRegistry Registry;
     public readonly Jarvis.Infrastructure.Desktop.DesktopControl Desktop;
 
-    public Harness(RecordingProcesses? processes = null, Action<string>? beforeCreate = null, string? existingDirectory = null, Jarvis.Infrastructure.Desktop.DesktopControl? desktop = null)
+    public Harness(RecordingProcesses? processes = null, Action<string>? beforeCreate = null, string? existingDirectory = null, Jarvis.Infrastructure.Desktop.DesktopControl? desktop = null, Jarvis.Infrastructure.SystemControl.ISystemBackend? system = null)
     {
         _owns = existingDirectory is null;
         Directory = existingDirectory ?? System.IO.Directory.CreateTempSubdirectory("jarvis-it-").FullName;
@@ -63,8 +63,8 @@ internal sealed class Harness : IDisposable
         Processes = processes ?? new RecordingProcesses();
         var catalog = TestApps.Create();
         Desktop = desktop ?? new Jarvis.Infrastructure.Desktop.DesktopControl(new FakeWindowSystem(), new FakeUi(), Processes, catalog, 999, TimeProvider.System, TimeSpan.Zero, TimeSpan.Zero);
-        Runtime = LocalRuntime.Create(Directory, Processes, ownProcessId: 999, applications: catalog, desktop: Desktop);
-        Registry = WindowsTools.CreateRegistry(new StatusStub(), Runtime.Executor, Processes, 999, Runtime.Catalog, Desktop);
+        Runtime = LocalRuntime.Create(Directory, Processes, ownProcessId: 999, applications: catalog, desktop: Desktop, system: system);
+        Registry = WindowsTools.CreateRegistry(new StatusStub(), Runtime.Executor, Processes, 999, Runtime.Catalog, Desktop, system);
     }
 
     public SqliteDatabase Database => new(Runtime.DatabasePath);

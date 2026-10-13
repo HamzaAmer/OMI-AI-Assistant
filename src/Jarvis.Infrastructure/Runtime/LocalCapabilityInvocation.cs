@@ -3,6 +3,7 @@ using Jarvis.Application.Ports;
 using Jarvis.Brain;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Desktop;
+using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Windows;
 
 namespace Jarvis.Infrastructure.Runtime;
@@ -41,6 +42,9 @@ public enum LocalCapabilityKind
 
     /// <summary>Set one range control (a slider) to a percentage of its own range. Its class is decided from the control itself.</summary>
     SetUiRange,
+
+    /// <summary>One typed Windows system action (volume, brightness, radios, clipboard, notification, power). Its class is decided from the action.</summary>
+    SystemControl,
 }
 
 public static class LocalCapabilityKindExtensions
@@ -56,7 +60,8 @@ public static class LocalCapabilityKindExtensions
 
     /// <summary>Kinds whose class depends on the exact control.</summary>
     public static bool IsContextClassified(this LocalCapabilityKind kind) =>
-        kind is LocalCapabilityKind.InvokeUiElement or LocalCapabilityKind.SetUiText or LocalCapabilityKind.ScrollUi or LocalCapabilityKind.SetUiRange;
+        kind is LocalCapabilityKind.InvokeUiElement or LocalCapabilityKind.SetUiText or LocalCapabilityKind.ScrollUi or LocalCapabilityKind.SetUiRange
+            or LocalCapabilityKind.SystemControl;
 
     /// <summary>Whether the fixed class of this kind is low-risk (false for owner-only and for context-classified kinds).</summary>
     public static bool IsLowRisk(this LocalCapabilityKind kind) => kind.IsAlwaysLowRisk();
@@ -92,7 +97,8 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
     public string Readable => DisplayName ?? Name;
 
     /// <summary>What the audit trail records as the target. Typed text is reduced to its length.</summary>
-    public string AuditTarget => Kind == LocalCapabilityKind.SetUiText ? $"{ElementPart} (text of {TextPart.Length} characters)"
+    public string AuditTarget => Kind == LocalCapabilityKind.SystemControl ? SystemAction.TryParse(Name)?.AuditText ?? "system action"
+        : Kind == LocalCapabilityKind.SetUiText ? $"{ElementPart} (text of {TextPart.Length} characters)"
         : HasPayload ? $"{ElementPart} ({TextPart})" : Name;
 
     /// <summary>Kinds whose name is an element id and a payload separated by a line break.</summary>
@@ -154,6 +160,8 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
                        && (kind == LocalCapabilityKind.ScrollUi ? ScrollPayloadPattern() : PercentPayloadPattern()).IsMatch(name[(split + 1)..])
                     ? new LocalCapabilityInvocation(kind, name) { DisplayName = displayName }
                     : null;
+            case LocalCapabilityKind.SystemControl:
+                return SystemAction.TryParse(name) is { } action ? new LocalCapabilityInvocation(kind, action.Canonical) { DisplayName = displayName ?? action.Describe } : null;
             default:
                 return null;
         }
@@ -214,7 +222,9 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
                     ? From(LocalCapabilityKind.SetUiRange, slider.Element.Id + "\n" + percent.ToString(System.Globalization.CultureInfo.InvariantCulture), catalog, ElementLabel(slider))
                     : null;
             default:
-                return null;
+                return SystemAction.FromTool(toolName, arguments) is { } system
+                    ? From(LocalCapabilityKind.SystemControl, system.Canonical, catalog, system.Describe)
+                    : null;
         }
     }
 
@@ -254,11 +264,11 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
 
     public bool Equals(LocalCapabilityInvocation? other) =>
         other is not null && Kind == other.Kind
-        && string.Equals(Name, other.Name, HasPayload ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+        && string.Equals(Name, other.Name, HasPayload || Kind == LocalCapabilityKind.SystemControl ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     public override bool Equals(object? obj) => Equals(obj as LocalCapabilityInvocation);
 
-    public override int GetHashCode() => HashCode.Combine(Kind, HasPayload ? Name : Name.ToLowerInvariant());
+    public override int GetHashCode() => HashCode.Combine(Kind, HasPayload || Kind == LocalCapabilityKind.SystemControl ? Name : Name.ToLowerInvariant());
 
     [GeneratedRegex("^win-[0-9a-f]{8}$")]
     private static partial Regex WindowIdPattern();
