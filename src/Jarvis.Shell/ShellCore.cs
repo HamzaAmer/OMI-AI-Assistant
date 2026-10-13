@@ -21,6 +21,9 @@ public sealed class ShellCoreOptions
     /// </summary>
     public Func<string, string, CancellationToken, Task<ToolResult>>? RunTool { get; init; }
 
+    /// <summary>Personal memory, shown in the "About you" panel. The shell reads and forgets through the same service as every transport.</summary>
+    public Jarvis.Memory.PersonalMemory? Memory { get; init; }
+
     public TimeSpan StatusInterval { get; init; } = TimeSpan.FromSeconds(4);
 
     /// <summary>The window list is the expensive read, so it is taken on every Nth status round (and after any command finishes).</summary>
@@ -72,6 +75,11 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
         brain.Observer = this;
         approvals.Raised += OnApprovalRaised;
         approvals.Resolved += OnApprovalResolved;
+        if (_options.Memory is { } memory)
+        {
+            memory.Changed += RefreshMemory;
+            RefreshMemory();
+        }
     }
 
     public ObservableCollection<CommandViewModel> Conversation { get; } = [];
@@ -81,6 +89,58 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     public ObservableCollection<ActivityItem> Activity { get; } = [];
 
     public ObservableCollection<AppItem> Apps { get; } = [];
+
+    /// <summary>What JARVIS remembers about the owner, grouped by category (empty when nothing is stored).</summary>
+    public ObservableCollection<MemoryGroupViewModel> MemoryGroups { get; } = [];
+
+    /// <summary>Re-reads personal memory into <see cref="MemoryGroups"/>. Called when memory changes, from any transport.</summary>
+    public void RefreshMemory()
+    {
+        if (_options.Memory is not { } memory)
+        {
+            return;
+        }
+
+        List<Jarvis.Memory.MemoryRecord> records;
+        try
+        {
+            records = [.. memory.List()];
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        var groups = records
+            .GroupBy(r => r.Category)
+            .OrderBy(g => g.Key)
+            .Select(g => new MemoryGroupViewModel(
+                MemoryWords.Category(g.Key, false),
+                [.. g.Select(r => new MemoryItemViewModel(
+                    MemoryWords.Label(r.Key, false),
+                    r.Value,
+                    new RelayCommand(_ => ForgetMemory(r.Category, r.Key))))]))
+            .ToList();
+        _ui.Post(() =>
+        {
+            MemoryGroups.Clear();
+            foreach (var group in groups)
+            {
+                MemoryGroups.Add(group);
+            }
+        });
+    }
+
+    private void ForgetMemory(Jarvis.Memory.MemoryCategory category, string key)
+    {
+        if (_options.Memory is not { } memory)
+        {
+            return;
+        }
+
+        // One specific item the owner pointed at: the same service and rules as "forget" from any transport.
+        memory.Forget(memory.PlanForget(category, key, null), CommandOrigin.Desktop);
+    }
 
     public StatusViewModel Status { get; } = new();
 

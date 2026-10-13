@@ -16,6 +16,7 @@
     <ProjectReference Include="..\Jarvis.Application\Jarvis.Application.csproj" />
     <ProjectReference Include="..\Jarvis.Core\Jarvis.Core.csproj" />
     <ProjectReference Include="..\Jarvis.Brain\Jarvis.Brain.csproj" />
+    <ProjectReference Include="..\Jarvis.Memory\Jarvis.Memory.csproj" />
   </ItemGroup>
 
   <ItemGroup>

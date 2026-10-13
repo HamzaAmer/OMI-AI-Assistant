@@ -239,6 +239,39 @@
                         </StackPanel>
                     </Border>
 
+                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.MemoryGroups.Count, Converter={StaticResource PresentToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="ABOUT YOU" Style="{StaticResource SectionTitle}" />
+                            <ItemsControl ItemsSource="{Binding Core.MemoryGroups}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:MemoryGroupViewModel}">
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                            <ItemsControl ItemsSource="{Binding Items}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type shell:MemoryItemViewModel}">
+                                                        <Grid Margin="0,0,0,4">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Label}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                                <TextBlock Text="{Binding Value}" TextWrapping="Wrap" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1" Content="&#xE711;" Style="{StaticResource IconButton}" Width="26" Height="26" FontSize="10"
+                                                                    ToolTip="Forget this" Command="{Binding ForgetCommand}" VerticalAlignment="Top" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource Panel}" Visibility="{Binding Core.Apps.Count, Converter={StaticResource PresentToVisibility}}">
                         <StackPanel>
                             <TextBlock Text="APPS" Style="{StaticResource SectionTitle}" />

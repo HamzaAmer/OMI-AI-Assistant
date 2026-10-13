@@ -2,6 +2,7 @@ using Jarvis.Brain;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Computer;
 using Jarvis.Infrastructure.Llm;
+using Jarvis.Infrastructure.Memory;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Runtime;
 using Jarvis.Infrastructure.SystemControl;
@@ -121,6 +122,7 @@ public sealed class ShellHost : IAsyncDisposable
 
         var brain = new BrainService(llm, registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
         brain.Timing += timing => core?.NoteProviderLine(timing.ToLine());
+        var memory = PersonalMemoryModule.Attach(registry, brain, runtime.DatabasePath);
         core = new ShellCore(
             brain,
             scheduler,
@@ -132,6 +134,7 @@ public sealed class ShellHost : IAsyncDisposable
                 Status = new WindowsStatusSource(WindowsSystemBackend.Default),
                 Apps = new DesktopAppSource(runtime.Desktop),
                 RunTool = (tool, json, ct) => RunLowRiskAsync(registry, tool, json, ct),
+                Memory = memory,
             });
 
         var host = new ShellHost(instance, core, computer, dataDirectory, scheduler, settingsStore);

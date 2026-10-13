@@ -186,6 +186,35 @@ public class TelegramTransportTests
     private static readonly LlmResponse OpenNotepad = TelegramRig.Call("terminate_process", "{\"name\":\"notepad\"}");
 
     [Fact]
+    public async Task Only_the_owner_can_write_or_read_personal_memory_through_telegram()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "jarvis-tg-mem-" + Guid.NewGuid().ToString("N")[..8], "jarvis.db");
+        try
+        {
+            using var rig = new TelegramRig(new CountingLlm(TelegramRig.Say("hi")));
+            rig.Brain.LocalRouter = new LocalIntentRouter();
+            var memory = Jarvis.Infrastructure.Memory.PersonalMemoryModule.Attach(rig.Harness.Registry, rig.Brain, path);
+
+            await rig.Transport.HandleAsync(TelegramRig.Text("احفظ أني نفضل العربية", user: 999), default);
+            await rig.Transport.HandleAsync(TelegramRig.Text("شن تعرف علي؟", user: 999, isPrivate: false), default);
+            Assert.Empty(memory.List());
+            Assert.Empty(rig.Api.Messages);
+
+            await rig.Transport.HandleAsync(TelegramRig.Text("احفظ أني نفضل العربية"), default);
+            Assert.Equal("Arabic", Assert.Single(memory.List()).Value);
+            Assert.Equal("telegram", memory.Events().First().Source);
+            Assert.Equal(0, rig.Llm.Calls);
+
+            await rig.Transport.HandleAsync(TelegramRig.Text("انسَ تفضيل اللغة", user: 999), default);
+            Assert.Single(memory.List());
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(path)!, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task Only_the_owner_numeric_id_in_a_private_chat_is_served()
     {
         using var rig = new TelegramRig(new CountingLlm(TelegramRig.Say("hi")));

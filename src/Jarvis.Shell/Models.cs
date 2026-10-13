@@ -387,6 +387,24 @@ public sealed record ActiveTaskItem(string Key, string Title, string Detail, int
 
 public sealed record ActivityItem(string Text, bool Success, DateTimeOffset At);
 
+/// <summary>One remembered fact as the owner sees it: a friendly label and the value, with a way to forget just this one.</summary>
+public sealed class MemoryItemViewModel(string label, string value, ICommand forget)
+{
+    public string Label { get; } = label;
+
+    public string Value { get; } = value;
+
+    public ICommand ForgetCommand { get; } = forget;
+}
+
+/// <summary>A category of remembered facts (Preferences, Projects, Devices, Goals ...).</summary>
+public sealed class MemoryGroupViewModel(string title, IReadOnlyList<MemoryItemViewModel> items)
+{
+    public string Title { get; } = title;
+
+    public IReadOnlyList<MemoryItemViewModel> Items { get; } = items;
+}
+
 public sealed record AppItem(string Application, string Title, string WindowId, bool Active, string State);
 
 /// <summary>A compact reading of the machine. Anything not supported on this device is null and simply not shown.</summary>

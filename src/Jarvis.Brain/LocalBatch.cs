@@ -10,14 +10,14 @@ public static class LocalInputText
 {
     private static readonly Regex LeadingMarker = new(
         @"^(?:[-–—−‐‑]+\s+|[•·▪●*]+\s*|\(?[0-9٠-٩۰-۹]{1,2}[.)]\s+|[0-9٠-٩۰-۹]{1,2}\s*[-–—]\s+)",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.CultureInvariant);
 
-    private static readonly Regex TrailingPunctuation = new(@"[\s.؟?!،,؛;]+$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex TrailingPunctuation = new(@"[\s.؟?!،,؛;]+$", RegexOptions.CultureInvariant);
 
     /// <summary>Removes list markers (bullets, dashes followed by a space, "1." / "1)") from the start of the line.</summary>
     public static string StripLeading(string line)
     {
-        var text = line.Trim();
+        var text = RemoveFormatting(line).Trim();
         for (var i = 0; i < 3; i++)
         {
             var next = LeadingMarker.Replace(text, string.Empty, 1).TrimStart();
@@ -30,6 +30,17 @@ public static class LocalInputText
         }
 
         return text;
+    }
+
+    /// <summary>Removes invisible direction and joiner marks that phone keyboards insert; they are never content.</summary>
+    public static string RemoveFormatting(string text)
+    {
+        if (!text.Any(c => char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+        {
+            return text;
+        }
+
+        return string.Concat(text.Where(c => char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format));
     }
 
     /// <summary>Removes list markers at the start and sentence punctuation at the end.</summary>
@@ -49,9 +60,9 @@ public sealed class LocalCommandPlanner(ILocalIntentRouter router)
     public const int MaxSteps = 8;
     public const int MaxLength = 800;
 
-    private static readonly Regex QuestionBoundary = new(@"(?<=[؟?])\s+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex SpacedDash = new(@"\s+[-–—−]\s+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex Conjunction = new(@"^(?:(?:and|then|also|ثم|بعدين|وبعدين)\s+|و(?=\S))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex QuestionBoundary = new(@"(?<=[؟?])\s+", RegexOptions.CultureInvariant);
+    private static readonly Regex SpacedDash = new(@"\s+[-–—−]\s+", RegexOptions.CultureInvariant);
+    private static readonly Regex Conjunction = new(@"^(?:(?:and|then|also|ثم|بعدين|وبعدين)\s+|و(?=\S))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     /// <summary>The ordered steps when the message is a batch containing at least one local command; otherwise null.</summary>
     public IReadOnlyList<LocalPlanStep>? Plan(string? text)

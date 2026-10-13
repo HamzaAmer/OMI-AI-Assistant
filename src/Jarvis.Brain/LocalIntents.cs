@@ -17,7 +17,17 @@ namespace Jarvis.Brain;
 /// If the tool's pre-check refuses (an ambiguous or unknown name, nothing executed), the request goes to the model instead of failing,
 /// so it can ask the owner which one they mean.
 /// </param>
-public sealed record LocalIntent(string Name, string Tool, string ArgumentsJson, Func<ToolResult, string> Respond, bool FallbackOnRefusal = false);
+public sealed record LocalIntent(string Name, string Tool, string ArgumentsJson, Func<ToolResult, string> Respond, bool FallbackOnRefusal = false)
+{
+    /// <summary>
+    /// For an intent that falls back to the model: the plain answer to give if the model cannot be reached either, so a request
+    /// the deterministic path already understood never ends in "AI provider unavailable".
+    /// </summary>
+    public Func<string>? WhenModelUnavailable { get; init; }
+
+    /// <summary>True when "nothing found" is a complete, successful answer (a lookup that came back empty), not a failure.</summary>
+    public bool EmptyIsAnAnswer { get; init; }
+}
 
 public interface ILocalIntentRouter
 {
@@ -68,7 +78,7 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
     {
         var rules = new List<(Regex, Func<Match, bool, LocalIntent?>)>();
         void Add(string pattern, Func<Match, bool, LocalIntent?> build) =>
-            rules.Add((new Regex("^(?:" + pattern + ")$", RegexOptions.CultureInvariant | RegexOptions.Compiled), build));
+            rules.Add((new Regex("^(?:" + pattern + ")$", RegexOptions.CultureInvariant), build));
 
         string folderGroup = "(?<folder>" + string.Join("|", Folders.OrderByDescending(f => f.Length).Select(Regex.Escape)) + ")";
 
@@ -133,13 +143,26 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
 
     public LocalIntent? TryRoute(string? utterance)
     {
-        if (string.IsNullOrWhiteSpace(utterance) || utterance.Length > MaxUtteranceLength || utterance.Contains('\n'))
+        if (string.IsNullOrWhiteSpace(utterance) || utterance.Length > LocalMemoryIntents.MaxUtteranceLength || utterance.Contains('\n'))
         {
             return null;
         }
 
         // Harmless list formatting ("- ", "• ", "1) ", trailing "؟") never changes what the owner asked.
         utterance = LocalInputText.Strip(utterance);
+        var arabicInput = utterance.Any(c => c is >= '\u0600' and <= '\u06FF');
+
+        // Explicit memory commands (save, forget, list) come first and keep the owner's original spelling and case.
+        if (LocalMemoryIntents.TryMatch(utterance, arabicInput, questions: false) is { } memory)
+        {
+            return memory;
+        }
+
+        if (utterance.Length > MaxUtteranceLength)
+        {
+            return null;
+        }
+
         var text = Normalize(utterance);
         if (text.Length == 0)
         {
@@ -156,7 +179,8 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             }
         }
 
-        return null;
+        // Questions about a stored fact come after the device rules, so "what is my battery" is never read as a memory lookup.
+        return LocalMemoryIntents.TryMatch(utterance, arabicInput, questions: true);
     }
 
     // Matching works on a folded text, but a name goes to the tool as the owner wrote it (ة, أ, ى are letters an application may use).
@@ -183,7 +207,10 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
     }
 
     /// <summary>Lower-cases, folds Arabic letter variants, removes diacritics, punctuation and polite filler, and turns Arabic digits into digits.</summary>
-    public static string Normalize(string text)
+    public static string Normalize(string text) => RemoveFiller(Fold(text));
+
+    /// <summary>Lower-cases, folds Arabic letter variants, removes diacritics and punctuation (keeping dots and colons inside words and paths), and turns Arabic digits into digits.</summary>
+    public static string Fold(string text)
     {
         var builder = new StringBuilder(text.Length);
         var lowered = text.Trim().ToLowerInvariant();
@@ -207,12 +234,36 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
                 c = (char)('0' + (c - '۰'));
             }
 
+            // Phone keyboards add invisible direction marks (RLM/LRM/embedding controls, ZWNJ, BOM) and use Persian letter shapes;
+            // none of that changes what was asked. Emoji, symbols and an ellipsis are not part of a command either.
+            var category = char.GetUnicodeCategory(c);
+            if (category is System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.Control && !char.IsWhiteSpace(c))
+            {
+                continue;
+            }
+
+            if (category is System.Globalization.UnicodeCategory.OtherSymbol or System.Globalization.UnicodeCategory.ModifierSymbol
+                or System.Globalization.UnicodeCategory.Surrogate or System.Globalization.UnicodeCategory.PrivateUse || c == '…')
+            {
+                builder.Append(' ');
+                continue;
+            }
+
             switch (c)
             {
                 case >= 'ً' and <= 'ٟ':
                 case 'ٰ':
                 case 'ـ':
                     continue;
+                case 'ی':
+                    builder.Append('ي');
+                    break;
+                case 'ک':
+                    builder.Append('ك');
+                    break;
+                case 'ہ' or 'ھ':
+                    builder.Append('ه');
+                    break;
                 case 'أ' or 'إ' or 'آ' or 'ٱ':
                     builder.Append('ا');
                     break;
@@ -234,7 +285,12 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             }
         }
 
-        var normalized = Regex.Replace(builder.ToString(), @"\s+", " ").Trim();
+        return Regex.Replace(builder.ToString(), @"\s+", " ").Trim();
+    }
+
+    private static string RemoveFiller(string folded)
+    {
+        var normalized = folded;
         foreach (var filler in new[] { "من فضلك", "لو سمحت", "ممكن", "يا جارفس", "جارفس", "jarvis", "please", "can you", "could you", "كمان" })
         {
             normalized = Regex.Replace(normalized, "(?:^| )" + Regex.Escape(filler) + "(?: |$)", " ", RegexOptions.CultureInvariant);

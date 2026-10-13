@@ -324,8 +324,10 @@ public class BrainTests
     public void The_brain_depends_on_nothing_but_the_base_library()
     {
         var refs = typeof(BrainService).Assembly.GetReferencedAssemblies().Select(a => a.Name!);
-        Assert.DoesNotContain(refs, n => n.StartsWith("Jarvis.", StringComparison.Ordinal));
-        Assert.All(refs, n => Assert.StartsWith("System", n));
+        // The only project it may know is the dependency-free Personal Memory domain; everything else is the base library.
+        Assert.DoesNotContain(refs, n => n.StartsWith("Jarvis.", StringComparison.Ordinal) && n != "Jarvis.Memory");
+        Assert.All(refs, n => Assert.True(n.StartsWith("System", StringComparison.Ordinal) || n == "Jarvis.Memory", n));
+        Assert.All(typeof(Jarvis.Memory.PersonalMemory).Assembly.GetReferencedAssemblies().Select(a => a.Name!), n => Assert.StartsWith("System", n));
     }
 
     [Fact]

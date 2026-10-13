@@ -2,6 +2,7 @@ using Jarvis.Brain;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Computer;
 using Jarvis.Infrastructure.Llm;
+using Jarvis.Infrastructure.Memory;
 using Jarvis.Infrastructure.Runtime;
 using Jarvis.Infrastructure.Telegram;
 using Jarvis.Infrastructure.Windows;
@@ -53,6 +54,7 @@ public static class TelegramCommand
         var llmClient = new BoundedLlmClient(LlmClientFactory.CreateChain(chain, createLlm, line => output.WriteLine(line)), IntSetting(getEnvironmentVariable, "JARVIS_MAX_CONCURRENT_LLM_CALLS", 2, 1, 8));
         var brain = new BrainService(llmClient, registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
         brain.Timing += timing => output.WriteLine(timing.ToLine());
+        PersonalMemoryModule.Attach(registry, brain, runtime.DatabasePath);
         var transport = new TelegramTransport(api, telegram.OwnerUserId, brain, gate, store, registry, time, output, scheduler, computer);
         observed.Executed += transport.OnExecutedAsync;
 

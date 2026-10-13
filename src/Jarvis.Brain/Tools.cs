@@ -154,6 +154,18 @@ public sealed class ToolRegistry
 
     public IReadOnlyCollection<ToolDefinition> Tools => _tools.Values;
 
+    /// <summary>Adds tools at start-up, before the first command (a feature module such as personal memory contributes its own).</summary>
+    public void Register(IEnumerable<ToolDefinition> tools)
+    {
+        foreach (var tool in tools)
+        {
+            if (!_tools.TryAdd(tool.Name, tool))
+            {
+                throw new ArgumentException($"Duplicate tool name '{tool.Name}'.", nameof(tools));
+            }
+        }
+    }
+
     /// <summary>Raised when a command (one owner request) starts and ends, so layers that keep per-command state can set it up and drop it.</summary>
     public event Action<string>? CommandStarted;
 
