@@ -58,6 +58,76 @@ public sealed record LlmSettings
 
     public string BaseUrl { get; }
 
+    public const string ProviderChainVariable = "JARVIS_LLM_PROVIDER_CHAIN";
+
+    /// <summary>
+    /// The providers to use, in order. JARVIS_LLM_PROVIDER_CHAIN (for example "groq,gemini,openrouter") names them explicitly and every
+    /// one must be configured. Otherwise an explicit JARVIS_LLM_PROVIDER means exactly that one provider with no fallback. With neither,
+    /// the default chain is groq, gemini, openrouter, using whichever of them has a key.
+    /// </summary>
+    public static bool TryLoadChain(Func<string, string?> getEnvironmentVariable, [NotNullWhen(true)] out IReadOnlyList<LlmSettings>? chain, out string error)
+    {
+        ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
+        var chainText = getEnvironmentVariable(ProviderChainVariable)?.Trim();
+        var single = getEnvironmentVariable(ProviderVariable)?.Trim();
+
+        if (string.IsNullOrEmpty(chainText) && !string.IsNullOrEmpty(single))
+        {
+            if (TryLoadSelected(getEnvironmentVariable, out var chosen, out error))
+            {
+                chain = [chosen];
+                return true;
+            }
+
+            chain = null;
+            return false;
+        }
+
+        var explicitChain = !string.IsNullOrEmpty(chainText);
+        var names = explicitChain ? chainText!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : ["groq", "gemini", "openrouter"];
+        var found = new List<LlmSettings>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            if (!seen.Add(name))
+            {
+                continue;
+            }
+
+            if (!name.Equals("groq", StringComparison.OrdinalIgnoreCase) && !name.Equals("gemini", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("openrouter", StringComparison.OrdinalIgnoreCase))
+            {
+                chain = null;
+                error = $"{ProviderChainVariable} may only contain groq, gemini and openrouter.";
+                return false;
+            }
+
+            var providerName = name;
+            if (TryLoadSelected(key => key == ProviderVariable ? providerName : getEnvironmentVariable(key), out var settings, out var problem))
+            {
+                found.Add(settings);
+            }
+            else if (explicitChain)
+            {
+                chain = null;
+                error = problem;
+                return false;
+            }
+        }
+
+        if (found.Count == 0)
+        {
+            // Nothing is configured: report the default provider's message, which names the variable to set.
+            TryLoadSelected(getEnvironmentVariable, out _, out error);
+            chain = null;
+            return false;
+        }
+
+        chain = found;
+        error = string.Empty;
+        return true;
+    }
+
     /// <summary>Loads the settings of the provider chosen by JARVIS_LLM_PROVIDER. Unknown values are a clear configuration error.</summary>
     public static bool TryLoadSelected(Func<string, string?> getEnvironmentVariable, [NotNullWhen(true)] out LlmSettings? settings, out string error)
     {

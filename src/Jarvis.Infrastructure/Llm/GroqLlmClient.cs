@@ -17,7 +17,7 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
 {
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(90);
 
-    public static readonly TimeSpan MaxRateLimitWait = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan MaxRateLimitWait = TimeSpan.FromSeconds(5);
 
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
@@ -58,11 +58,11 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
             }
             catch (HttpRequestException)
             {
-                throw new LlmException("Could not reach Groq. Check the internet connection and try again.");
+                throw new LlmException("Could not reach Groq. Check the internet connection and try again.", LlmFailureKind.Transient);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new LlmException("Groq took too long to answer. Please try again.");
+                throw new LlmException("Groq took too long to answer. Please try again.", LlmFailureKind.Transient);
             }
         }
     }
@@ -121,19 +121,19 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
         {
             case 401:
             case 403:
-                throw new LlmException("Groq rejected the API key (invalid or without access). Check GROQ_API_KEY.");
+                throw new LlmException("Groq rejected the API key (invalid or without access). Check GROQ_API_KEY.", LlmFailureKind.Permanent);
             case 429:
-                throw new LlmException("Groq is rate limiting requests or the quota is used up. Wait a moment and try again.");
+                throw new LlmException("Groq is rate limiting requests or the quota is used up. Wait a moment and try again.", LlmFailureKind.Transient);
             case >= 500:
-                throw new LlmException($"Groq had a service error ({(int)status}). Please try again.");
+                throw new LlmException("Groq had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString() };
             case >= 400:
                 if (body.Contains("tool_use_failed", StringComparison.Ordinal))
                 {
                     // The model produced a tool call Groq could not parse. Nothing was executed; asking again is the remedy.
-                    throw new LlmException("The model produced a malformed tool call. Nothing was done; please try again.");
+                    throw new LlmException("The model produced a malformed tool call. Nothing was done; please try again.", LlmFailureKind.Protocol);
                 }
 
-                throw new LlmException($"Groq rejected the request ({(int)status}){ErrorDetail(body, apiKey)}.");
+                throw new LlmException("Groq rejected the request.", LlmFailureKind.Permanent) { Detail = $"{(int)status}{ErrorDetail(body, apiKey)}" };
         }
 
         JsonDocument document;
@@ -143,7 +143,7 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
         }
         catch (JsonException)
         {
-            throw new LlmException("Groq returned a response JARVIS could not read.");
+            throw new LlmException("Groq returned a response JARVIS could not read.", LlmFailureKind.Protocol);
         }
 
         using (document)
@@ -151,19 +151,19 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                throw new LlmException("Groq returned an unexpected response.");
+                throw new LlmException("Groq returned an unexpected response.", LlmFailureKind.Protocol);
             }
 
             if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
             {
-                throw new LlmException($"Groq reported an error{ErrorDetail(body, apiKey)}.");
+                throw new LlmException("Groq reported an error.", LlmFailureKind.Protocol) { Detail = ErrorDetail(body, apiKey) };
             }
 
             if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
                 || choices[0].ValueKind != JsonValueKind.Object
                 || !choices[0].TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object)
             {
-                throw new LlmException("The model returned no usable answer.");
+                throw new LlmException("The model returned no usable answer.", LlmFailureKind.Protocol);
             }
 
             var content = message.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
@@ -193,7 +193,7 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
 
             if (calls.Count == 0 && string.IsNullOrWhiteSpace(content))
             {
-                throw new LlmException("The model returned no usable answer.");
+                throw new LlmException("The model returned no usable answer.", LlmFailureKind.Protocol);
             }
 
             var model = root.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : configuredModel;

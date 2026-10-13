@@ -48,11 +48,15 @@ public sealed class ToolArguments
 {
     private readonly SortedDictionary<string, object> _values;
 
-    internal ToolArguments(SortedDictionary<string, object> values, string? approvalFingerprint = null)
+    internal ToolArguments(SortedDictionary<string, object> values, string? approvalFingerprint = null, string? approvalId = null)
     {
         _values = values;
         ApprovalFingerprint = approvalFingerprint;
+        ApprovalId = approvalId;
     }
+
+    /// <summary>The opaque id of the one approval that authorized this call (null if none). Lets a transport tie the outcome to that approval alone.</summary>
+    public string? ApprovalId { get; }
 
     /// <summary>
     /// Set by the Brain, and only after the owner approved exactly this call: the fingerprint of the approved tool and arguments.
@@ -60,7 +64,7 @@ public sealed class ToolArguments
     /// </summary>
     public string? ApprovalFingerprint { get; }
 
-    internal ToolArguments WithApproval(string fingerprint) => new(_values, fingerprint);
+    internal ToolArguments WithApproval(string fingerprint, string? approvalId = null) => new(_values, fingerprint, approvalId);
 
     public string? GetString(string name) => _values.TryGetValue(name, out var v) ? (string)v : null;
 
@@ -85,8 +89,16 @@ public sealed record ToolDefinition(
     ToolSafety Safety,
     Func<ToolArguments, CancellationToken, Task<ToolResult>> Execute,
     Func<ToolArguments, string> Describe,
-    Func<ToolArguments, CancellationToken, Task<ToolResult?>>? Precheck = null)
+    Func<ToolArguments, CancellationToken, Task<ToolResult?>>? Precheck = null,
+    Func<ToolArguments, ToolSafety>? SafetyFor = null)
 {
+    /// <summary>
+    /// The class of this particular call. Most tools have one fixed class. A tool whose risk depends on the exact target (a UI control)
+    /// supplies a rule written in code by the registry's owner; <see cref="Safety"/> is then the conservative default. The model never
+    /// supplies or influences it.
+    /// </summary>
+    public ToolSafety SafetyOf(ToolArguments arguments) => SafetyFor?.Invoke(arguments) ?? Safety;
+
     public string SchemaJson
     {
         get
@@ -141,6 +153,15 @@ public sealed class ToolRegistry
     }
 
     public IReadOnlyCollection<ToolDefinition> Tools => _tools.Values;
+
+    /// <summary>Raised when a command (one owner request) starts and ends, so layers that keep per-command state can set it up and drop it.</summary>
+    public event Action<string>? CommandStarted;
+
+    public event Action<string>? CommandEnded;
+
+    internal void NotifyCommandStarted(string commandId) => CommandStarted?.Invoke(commandId);
+
+    internal void NotifyCommandEnded(string commandId) => CommandEnded?.Invoke(commandId);
 
     public IReadOnlyList<LlmToolDefinition> LlmDefinitions =>
         [.. _tools.Values.Select(t => new LlmToolDefinition(t.Name, t.Description, t.SchemaJson))];
@@ -222,7 +243,7 @@ public sealed class ToolRegistry
     /// </summary>
     public ToolValidation.Valid? RestoreApproved(string toolName, string canonicalArguments, string approvedFingerprint)
     {
-        if (Validate(new ToolCall("restored", toolName, canonicalArguments)) is not ToolValidation.Valid valid || valid.Tool.Safety != ToolSafety.ReversibleAction)
+        if (Validate(new ToolCall("restored", toolName, canonicalArguments)) is not ToolValidation.Valid valid || valid.Tool.SafetyOf(valid.Arguments) != ToolSafety.ReversibleAction)
         {
             return null;
         }

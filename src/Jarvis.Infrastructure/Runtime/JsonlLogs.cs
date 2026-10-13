@@ -64,7 +64,7 @@ public sealed class JsonlAuditLog(string path) : ICapabilityAuditPort
             ["operationId"] = intent.OperationId.Value,
             ["attemptId"] = intent.AttemptId.Value,
             ["capability"] = invocation.Kind.ToString(),
-            ["target"] = invocation.Name,
+            ["target"] = invocation.AuditTarget,
             ["actor"] = Describe(intent.Actor),
             ["principal"] = intent.InitiatingPrincipal.Value,
         });

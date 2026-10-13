@@ -2,6 +2,8 @@ using System.Diagnostics;
 using Jarvis.Brain;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Desktop;
+using Jarvis.Infrastructure.Runtime;
 
 namespace Jarvis.Infrastructure.Windows;
 
@@ -24,6 +26,21 @@ public static class WindowsTools
     public const string FindApplications = "find_applications";
     public const string ListInstalledApplications = "list_installed_applications";
     public const string IsApplicationRunning = "is_application_running";
+    public const string ListOpenApplications = "list_open_applications";
+    public const string ListApplicationWindows = "list_application_windows";
+    public const string GetActiveWindow = "get_active_window";
+    public const string GetWindowInfo = "get_window_info";
+    public const string InspectWindowUi = "inspect_window_ui";
+    public const string FindUiElement = "find_ui_element";
+    public const string FocusWindow = "focus_window";
+    public const string MinimizeWindow = "minimize_window";
+    public const string MaximizeWindow = "maximize_window";
+    public const string RestoreWindow = "restore_window";
+    public const string CloseApplication = "close_application";
+    public const string InvokeUiElement = "invoke_ui_element";
+    public const string SetUiText = "set_ui_text";
+    public const string ScrollUi = "scroll_ui";
+    public const string SetUiRange = "set_ui_range";
 
     public const int MaxApplicationResults = 10;
     public const int MaxListedApplications = 25;
@@ -37,16 +54,19 @@ public static class WindowsTools
         IReversibleActionExecutor reversibleActions,
         IProcessOperations? processes = null,
         int? ownProcessId = null,
-        IApplicationCatalog? applications = null)
+        IApplicationCatalog? applications = null,
+        DesktopControl? desktop = null)
     {
         ArgumentNullException.ThrowIfNull(systemStatus);
         ArgumentNullException.ThrowIfNull(reversibleActions);
         var ops = processes ?? new SystemProcessOperations();
         var ownPid = ownProcessId ?? Environment.ProcessId;
         var catalog = applications ?? ApplicationCatalog.Default;
+        var desk = desktop ?? DesktopControl.Default;
+        var classifier = new ActionClassifier(catalog, desk);
         var nameParameter = new ToolParameter("name", "Process name such as notepad or discord (no path, no extension needed).", ToolParameterKind.String, true, 64);
 
-        return new ToolRegistry(
+        var registry = new ToolRegistry(
         [
             new ToolDefinition(
                 GetSystemStatus,
@@ -172,11 +192,21 @@ public static class WindowsTools
                 ToolSafety.LowRiskAction,
                 (args, ct) => reversibleActions.ExecuteAsync(OpenApplication, args, ct),
                 args => $"Open the application '{(catalog.Resolve(args.GetString("name")) is AppResolution.Unique u ? u.App.DisplayName : args.GetString("name"))}'",
-                (args, _) => Task.FromResult(OpenRefusal(catalog.Resolve(args.GetString("name")), args.GetString("name")))),
+                (args, _) =>
+                {
+                    var resolved = catalog.Resolve(args.GetString("name"));
+                    var refusal = OpenRefusal(resolved, args.GetString("name"));
+                    if (refusal is null && resolved is AppResolution.Unique unique)
+                    {
+                        desk.DeclareApplication(unique.App.DisplayName);
+                    }
+
+                    return Task.FromResult(refusal);
+                }),
 
             new ToolDefinition(
                 TerminateProcess,
-                "Close a running application (or process) by name, for example Spotify. Requires the owner's approval. It finds the application's main process; it refuses system, critical, shell or ambiguous targets and never takes a PID or a path.",
+                "FORCE-terminate a running application (or process) by name, for example Spotify. Requires the owner's approval. This is stronger than close_application: use it only when the owner explicitly asks to force close or kill, or after a normal close failed and the owner explicitly agreed to force it. It refuses system, critical, shell or ambiguous targets and never takes a PID or a path.",
                 [nameParameter],
                 ToolSafety.ReversibleAction,
                 (args, ct) => reversibleActions.ExecuteAsync(TerminateProcess, args, ct),
@@ -184,7 +214,14 @@ public static class WindowsTools
                     ? $"Close the application '{u.App.DisplayName}'"
                     : $"Terminate the process '{args.GetString("name")}'",
                 (args, _) => Task.FromResult(TerminationGuard.Check(args.GetString("name"), ops.Snapshot(), ownPid, catalog).Refusal)),
+
+            .. DesktopTools.Create(desk, classifier, catalog, reversibleActions),
         ]);
+
+        // Per-command targets: the desktop keeps each command's current application and window separately.
+        registry.CommandStarted += desk.BeginCommand;
+        registry.CommandEnded += desk.EndCommand;
+        return registry;
     }
 
     public static bool MatchesHint(AppEntry app, ProcessInfo process) =>

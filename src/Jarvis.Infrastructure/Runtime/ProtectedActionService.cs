@@ -7,6 +7,7 @@ using Jarvis.Core.Contracts;
 using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.Platform;
 using Jarvis.Infrastructure.Windows;
 
@@ -29,8 +30,12 @@ public sealed class ProtectedActionService(
     OwnerApprovalLedger ledger,
     SqliteInvocationStore invocations,
     IIdentityGenerator identities,
-    IApplicationCatalog catalog) : IReversibleActionExecutor
+    IApplicationCatalog catalog,
+    DesktopControl? desktopControl = null) : IReversibleActionExecutor
 {
+    private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
+    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default);
+
     private static readonly ActorIdentity Actor = ActorIdentity.ForAgent(AgentId.Create("jarvis"));
     private static readonly PrincipalId Owner = PrincipalId.Create("owner-local");
 
@@ -38,10 +43,22 @@ public sealed class ProtectedActionService(
     {
         ArgumentNullException.ThrowIfNull(approvedArguments);
 
-        // The class of the action is fixed by the tool, never by the model: opening an installed application is the one low-risk class.
-        var lowRisk = toolName == WindowsTools.OpenApplication;
+        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments, catalog, _desktop) is not { } invocation)
+        {
+            return DesktopTools.TargetRefusal(toolName, approvedArguments, catalog, _desktop)
+                   ?? ToolResult.Error("Not executed: this is not a supported protected action.");
+        }
 
-        // Everything else only enters with an approval that really passed the approval gate, for exactly these arguments.
+        // The class is decided here from the live catalog and desktop, never by the model: standing low-risk policy, the owner's
+        // approval, or never. An action that needs the owner only enters with an approval that really passed the gate for exactly
+        // these arguments.
+        var verdict = _classifier.Classify(invocation);
+        if (verdict.Class == ActionClass.Deny)
+        {
+            return ToolResult.Error("Not executed: " + verdict.Reason);
+        }
+
+        var lowRisk = verdict.Class == ActionClass.LowRisk;
         if (!lowRisk
             && (approvedArguments.ApprovalFingerprint is null
                 || !string.Equals(approvedArguments.ApprovalFingerprint, ApprovalFingerprint.Of(toolName, approvedArguments), StringComparison.Ordinal)))
@@ -49,13 +66,12 @@ public sealed class ProtectedActionService(
             return ToolResult.Error("Not executed: this action was not approved by the owner.");
         }
 
-        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments, catalog) is not { } invocation)
-        {
-            return lowRisk
-                ? WindowsTools.OpenRefusal(catalog.Resolve(approvedArguments.GetString("name")), approvedArguments.GetString("name"))
-                  ?? ToolResult.Error("Not executed: this application cannot be opened.")
-                : ToolResult.Error("Not executed: this is not a supported protected action.");
-        }
+        // Commands may run at the same time, but two mutations of the same application take turns. Reads and other applications are not held up.
+        // The owner's approval (if any) was already given before this point, so waiting for the owner never holds this lock.
+        using var turn = await _desktop.Locks.AcquireAsync(ResourceKeyOf(invocation), cancellationToken);
+
+        // For an application start: which processes already had windows, so a new one can be recognized as the one just started.
+        HashSet<int>? windowOwnersBefore = invocation.Kind == LocalCapabilityKind.OpenInstalledApplication ? [.. _desktop.Windows().Select(w => w.Pid)] : null;
 
         var correlation = identities.NewCorrelationId();
 
@@ -110,19 +126,45 @@ public sealed class ProtectedActionService(
             closed = await closure.CloseAsync(new CloseTaskForOperationRequest(operationId, Actor, Owner) { Correlation = correlation }, cancellationToken);
         }
 
-        return Describe(result, invocation, closed);
+        // A started application needs a moment before its window exists; the command's next step is told when it is really there.
+        bool? ready = null;
+        if (invocation.Kind == LocalCapabilityKind.OpenInstalledApplication && result is ProtectedExecutionResult.Executed { Execution.IsSuccess: true })
+        {
+            _desktop.ConfirmApplication(invocation.Readable);
+            ready = await _desktop.WaitForWindowAsync(invocation.Readable, invocation.Name, windowOwnersBefore, cancellationToken);
+        }
+
+        return Describe(result, invocation, closed, ready);
     }
+
+    /// <summary>The application a protected action works on, as a lock key: all mutations of one application serialize, different ones do not.</summary>
+    private string ResourceKeyOf(LocalCapabilityInvocation invocation)
+    {
+        var application = invocation.Kind switch
+        {
+            LocalCapabilityKind.OpenInstalledApplication => invocation.Readable,
+            LocalCapabilityKind.TerminateProcess => invocation.Name,
+            LocalCapabilityKind.CloseAllWindows => invocation.ApplicationAndCount?.Application,
+            LocalCapabilityKind.InvokeUiElement => WindowOfElement(invocation.Name)?.Application,
+            LocalCapabilityKind.SetUiText or LocalCapabilityKind.ScrollUi or LocalCapabilityKind.SetUiRange => WindowOfElement(invocation.ElementPart)?.Application,
+            _ => _desktop.WindowById(invocation.Name)?.Application,
+        };
+        return "app:" + ApplicationCatalog.Normalize(application ?? "other");
+    }
+
+    // An element id is "el-<window part>-<element part>" and the window it belongs to is "win-<window part>".
+    private WindowInfo? WindowOfElement(string elementId) => elementId.Length >= 11 ? _desktop.WindowById("win-" + elementId[3..11]) : null;
 
     private static ToolResult Stopped(string step) =>
         ToolResult.Error($"Not executed: JARVIS could not finish {step}, so nothing was done on the computer.");
 
-    private static ToolResult Describe(ProtectedExecutionResult result, LocalCapabilityInvocation invocation, TaskLifecycleResult? closed)
+    private ToolResult Describe(ProtectedExecutionResult result, LocalCapabilityInvocation invocation, TaskLifecycleResult? closed, bool? ready = null)
     {
         var audit = result.Audit?.ToString();
         switch (result)
         {
             case ProtectedExecutionResult.Executed executed:
-                return Outcome(executed.Execution, invocation, audit, "persisted", TaskState(closed));
+                return Outcome(executed.Execution, invocation, audit, "persisted", TaskState(closed), ready);
             case ProtectedExecutionResult.ExecutedCompletionPending pending:
                 return Outcome(pending.Execution, invocation, audit, "pending", "not closed: completion pending");
             case ProtectedExecutionResult.PolicyDenied:
@@ -138,6 +180,18 @@ public sealed class ProtectedActionService(
         }
     }
 
+    /// <summary>The wording of the dialog a window that would not close is showing, read only; null if nothing identifiable is there.</summary>
+    private string? BlockingDialogOf(LocalCapabilityInvocation invocation)
+    {
+        var candidates = invocation.Kind switch
+        {
+            LocalCapabilityKind.CloseWindow => _desktop.WindowById(invocation.Name) is { } one ? [one] : [],
+            LocalCapabilityKind.CloseAllWindows when invocation.ApplicationAndCount is { } all => _desktop.WindowsOfApplication(all.Application),
+            _ => (IReadOnlyList<WindowInfo>)[],
+        };
+        return candidates.Select(_desktop.BlockingDialog).FirstOrDefault(text => text is not null);
+    }
+
     private static string TaskState(TaskLifecycleResult? closed) => closed switch
     {
         TaskLifecycleResult.Closed done => done.Task.State.Name,
@@ -146,11 +200,22 @@ public sealed class ProtectedActionService(
         _ => $"not closed ({closed.GetType().Name})",
     };
 
-    private static ToolResult Outcome(Jarvis.Core.Failure.ExecutionResult execution, LocalCapabilityInvocation invocation, string? audit, string completion, string task)
+    private ToolResult Outcome(Jarvis.Core.Failure.ExecutionResult execution, LocalCapabilityInvocation invocation, string? audit, string completion, string task, bool? ready = null)
     {
         if (execution.IsSuccess)
         {
-            return ToolResult.Ok(new { status = "success", action = invocation.Kind.ToString(), application = invocation.Readable, recorded = completion, task, audit });
+            return ready is { } windowReady
+                ? ToolResult.Ok(new { status = "success", action = invocation.Kind.ToString(), application = invocation.Readable, recorded = completion, task, audit, windowReady })
+                : ToolResult.Ok(new { status = "success", action = invocation.Kind.ToString(), application = invocation.Readable, recorded = completion, task, audit });
+        }
+
+        if (execution.ExternalEffect?.Value == "close-requested-still-open")
+        {
+            var application = invocation.Readable;
+            var waiting = BlockingDialogOf(invocation);
+            return ToolResult.Error(waiting is null
+                ? $"{application} did not close: it is still open and may have a blocking dialog. Nothing was forced and no answer was chosen; ask the owner what to do."
+                : $"{application} did not close: it is waiting on \"{waiting}\". Nothing was forced and no answer was chosen; ask the owner what to do.");
         }
 
         if (execution.IsUnknownOutcome)

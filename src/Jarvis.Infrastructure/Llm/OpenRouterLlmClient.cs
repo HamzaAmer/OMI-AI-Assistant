@@ -42,11 +42,11 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
             }
             catch (HttpRequestException)
             {
-                throw new LlmException("Could not reach OpenRouter. Check the internet connection and try again.");
+                throw new LlmException("Could not reach OpenRouter. Check the internet connection and try again.", LlmFailureKind.Transient);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new LlmException("OpenRouter took too long to answer. Please try again.");
+                throw new LlmException("OpenRouter took too long to answer. Please try again.", LlmFailureKind.Transient);
             }
         }
     }
@@ -105,15 +105,15 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
         {
             case 401:
             case 403:
-                throw new LlmException("OpenRouter rejected the API key (invalid or without access). Check OPENROUTER_API_KEY.");
+                throw new LlmException("OpenRouter rejected the API key (invalid or without access). Check OPENROUTER_API_KEY.", LlmFailureKind.Permanent);
             case 402:
-                throw new LlmException("OpenRouter reports insufficient credits for this model.");
+                throw new LlmException("OpenRouter reports insufficient credits for this model.", LlmFailureKind.Permanent);
             case 429:
-                throw new LlmException("OpenRouter is rate limiting requests. Wait a moment and try again.");
+                throw new LlmException("OpenRouter is rate limiting requests. Wait a moment and try again.", LlmFailureKind.Transient);
             case >= 500:
-                throw new LlmException($"OpenRouter had a service error ({(int)status}). Please try again.");
+                throw new LlmException("OpenRouter had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString() };
             case >= 400:
-                throw new LlmException($"OpenRouter rejected the request ({(int)status}){ErrorDetail(body)}.");
+                throw new LlmException("OpenRouter rejected the request.", LlmFailureKind.Permanent) { Detail = $"{(int)status}{ErrorDetail(body)}" };
         }
 
         JsonDocument document;
@@ -123,7 +123,7 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
         }
         catch (JsonException)
         {
-            throw new LlmException("OpenRouter returned a response JARVIS could not read.");
+            throw new LlmException("OpenRouter returned a response JARVIS could not read.", LlmFailureKind.Protocol);
         }
 
         using (document)
@@ -131,18 +131,18 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                throw new LlmException("OpenRouter returned an unexpected response.");
+                throw new LlmException("OpenRouter returned an unexpected response.", LlmFailureKind.Protocol);
             }
 
             if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
             {
-                throw new LlmException($"OpenRouter reported an error{ErrorDetail(body)}.");
+                throw new LlmException("OpenRouter reported an error.", LlmFailureKind.Protocol) { Detail = ErrorDetail(body) };
             }
 
             if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
                 || !choices[0].TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object)
             {
-                throw new LlmException("The model returned no usable answer.");
+                throw new LlmException("The model returned no usable answer.", LlmFailureKind.Protocol);
             }
 
             var content = message.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
@@ -172,7 +172,7 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
 
             if (calls.Count == 0 && string.IsNullOrWhiteSpace(content))
             {
-                throw new LlmException("The model returned no usable answer.");
+                throw new LlmException("The model returned no usable answer.", LlmFailureKind.Protocol);
             }
 
             var model = root.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;

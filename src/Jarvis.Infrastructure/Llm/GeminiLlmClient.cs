@@ -19,7 +19,14 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
 
     // Current Gemini models return an opaque thought signature with each function call and reject the follow-up without it. The Brain's
     // messages have no such field, so the client keeps the signatures by (generated) tool call id and puts them back when it rebuilds a request.
+    // The signatures belong to this provider's own responses only. A tool call that another provider made has none here, and the
+    // turn that contains it is sent to Gemini as plain text (see BuildRequest), so no foreign metadata is ever invented or crossed.
+    // A Gemini model that issues no signature at all simply has none stored, and its function calls are replayed as they are.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _signatures = new(StringComparer.Ordinal);
+    private const int MaxRememberedSignatures = 2000;
+
+    /// <summary>Tool call ids this client generates. A tool call without this prefix was made by another provider.</summary>
+    internal const string NativeCallPrefix = "gemini_";
 
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
@@ -46,7 +53,14 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
                     continue;
                 }
 
-                return Interpret(response.StatusCode, text, settings.Model, settings.ApiKey, _signatures);
+                var interpreted = Interpret(response.StatusCode, text, settings.Model, settings.ApiKey, _signatures);
+                if (_signatures.Count > MaxRememberedSignatures)
+                {
+                    // Signatures only matter inside one command's run of tool rounds; a very old one is never needed again.
+                    _signatures.Clear();
+                }
+
+                return interpreted;
             }
             catch (HttpRequestException) when (attempt == 1 && !cancellationToken.IsCancellationRequested)
             {
@@ -54,11 +68,11 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
             }
             catch (HttpRequestException)
             {
-                throw new LlmException("Could not reach Gemini. Check the internet connection and try again.");
+                throw new LlmException("Could not reach Gemini. Check the internet connection and try again.", LlmFailureKind.Transient);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new LlmException("Gemini took too long to answer. Please try again.");
+                throw new LlmException("Gemini took too long to answer. Please try again.", LlmFailureKind.Transient);
             }
         }
     }
@@ -69,6 +83,7 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
         var system = string.Join("\n\n", messages.Where(m => m.Role == ChatRole.System && !string.IsNullOrEmpty(m.Content)).Select(m => m.Content));
         var contents = new JsonArray();
         var lastCalls = new Dictionary<string, string>(StringComparer.Ordinal);
+        var foreignCalls = new Dictionary<string, string>(StringComparer.Ordinal);
         JsonArray? pendingResults = null;
 
         void FlushResults()
@@ -99,7 +114,25 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
                     }
 
                     lastCalls.Clear();
-                    foreach (var call in message.ToolCalls ?? [])
+                    var calls = message.ToolCalls ?? [];
+
+                    // Gemini requires the signature it issued on the first function call of a turn. A turn whose tool calls came from
+                    // another provider (this call may be a failover) has none, so it is described in words instead of being replayed
+                    // as a Gemini function call: nothing is forged and nothing foreign is sent as Gemini metadata.
+                    var native = signatures is null || calls.Count == 0 || calls.All(c => c.Id.StartsWith(NativeCallPrefix, StringComparison.Ordinal));
+                    if (!native)
+                    {
+                        foreach (var call in calls)
+                        {
+                            foreignCalls[call.Id] = call.Name;
+                            parts.Add(new JsonObject { ["text"] = $"(I called the tool {call.Name} with {call.ArgumentsJson})" });
+                        }
+
+                        contents.Add(new JsonObject { ["role"] = "model", ["parts"] = parts });
+                        break;
+                    }
+
+                    foreach (var call in calls)
                     {
                         lastCalls[call.Id] = call.Name;
                         var callPart = new JsonObject { ["functionCall"] = new JsonObject { ["name"] = call.Name, ["args"] = ParseObject(call.ArgumentsJson) } };
@@ -121,6 +154,12 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
                 case ChatRole.Tool:
                     // Consecutive tool results answer one model turn and must travel together in one content.
                     pendingResults ??= [];
+                    if (message.ToolCallId is not null && foreignCalls.TryGetValue(message.ToolCallId, out var foreignName))
+                    {
+                        pendingResults.Add(new JsonObject { ["text"] = $"Result of the tool {foreignName}: {message.Content}" });
+                        break;
+                    }
+
                     var name = message.ToolCallId is not null && lastCalls.TryGetValue(message.ToolCallId, out var known) ? known : "tool";
                     pendingResults.Add(new JsonObject { ["functionResponse"] = new JsonObject { ["name"] = name, ["response"] = ParseObject(message.Content) } });
                     break;
@@ -193,18 +232,25 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
         {
             case 401:
             case 403:
-                throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.");
+                throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent);
             case 429:
-                throw new LlmException("Gemini is rate limiting requests or the free quota is used up. Wait a moment and try again.");
+                throw new LlmException("Gemini is rate limiting requests or the free quota is used up. Wait a moment and try again.", LlmFailureKind.Transient);
             case >= 500:
-                throw new LlmException($"Gemini had a service error ({(int)status}). Please try again.");
+                throw new LlmException("Gemini had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString() };
             case >= 400:
                 if (body.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) || body.Contains("API_KEY_INVALID", StringComparison.Ordinal))
                 {
-                    throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.");
+                    throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent);
                 }
 
-                throw new LlmException($"Gemini rejected the request ({(int)status}){ErrorDetail(body, apiKey)}.");
+                // A conversation or tool-call format problem is the adapter's, not the owner's configuration: another provider may answer.
+                if (body.Contains("thought_signature", StringComparison.OrdinalIgnoreCase) || body.Contains("thoughtSignature", StringComparison.Ordinal)
+                    || body.Contains("function call", StringComparison.OrdinalIgnoreCase) || body.Contains("function response", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new LlmException("Gemini could not continue that tool conversation.", LlmFailureKind.Protocol) { Detail = $"{(int)status}{ErrorDetail(body, apiKey)}" };
+                }
+
+                throw new LlmException("Gemini rejected the request.", LlmFailureKind.Permanent) { Detail = $"{(int)status}{ErrorDetail(body, apiKey)}" };
         }
 
         JsonDocument document;
@@ -214,7 +260,7 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
         }
         catch (JsonException)
         {
-            throw new LlmException("Gemini returned a response JARVIS could not read.");
+            throw new LlmException("Gemini returned a response JARVIS could not read.", LlmFailureKind.Protocol);
         }
 
         using (document)
@@ -222,19 +268,19 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                throw new LlmException("Gemini returned an unexpected response.");
+                throw new LlmException("Gemini returned an unexpected response.", LlmFailureKind.Protocol);
             }
 
             if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
             {
-                throw new LlmException($"Gemini reported an error{ErrorDetail(body, apiKey)}.");
+                throw new LlmException("Gemini reported an error.", LlmFailureKind.Protocol) { Detail = ErrorDetail(body, apiKey) };
             }
 
             if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() == 0)
             {
                 throw new LlmException(root.TryGetProperty("promptFeedback", out var feedback) && feedback.ValueKind == JsonValueKind.Object && feedback.TryGetProperty("blockReason", out _)
                     ? "Gemini declined to answer that request."
-                    : "The model returned no usable answer.");
+                    : "The model returned no usable answer.", LlmFailureKind.Protocol);
             }
 
             var text = new StringBuilder();
@@ -255,7 +301,7 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
                         var name = call.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? string.Empty : string.Empty;
                         var args = call.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Object ? a.GetRawText() : "{}";
                         // A malformed call is passed on as it is; the registry will reject it and tell the model.
-                        var id = $"gemini_{calls.Count + 1}_{Guid.NewGuid().ToString("N")[..8]}";
+                        var id = $"{NativeCallPrefix}{calls.Count + 1}_{Guid.NewGuid().ToString("N")[..8]}";
                         calls.Add(new ToolCall(id, name, args));
                         if (signatures is not null && part.TryGetProperty("thoughtSignature", out var sig) && sig.ValueKind == JsonValueKind.String)
                         {
@@ -273,7 +319,7 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
             var answer = text.ToString();
             if (calls.Count == 0 && string.IsNullOrWhiteSpace(answer))
             {
-                throw new LlmException("The model returned no usable answer.");
+                throw new LlmException("The model returned no usable answer.", LlmFailureKind.Protocol);
             }
 
             var model = root.TryGetProperty("modelVersion", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : configuredModel;

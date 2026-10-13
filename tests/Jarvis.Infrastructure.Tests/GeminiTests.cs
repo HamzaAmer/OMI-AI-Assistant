@@ -185,9 +185,9 @@ public class GeminiClientTests
         [
             new(ChatRole.System, "sys"),
             new(ChatRole.User, "do both"),
-            new(ChatRole.Assistant, null, [new ToolCall("a", "get_system_status", "{}"), new ToolCall("b", "open_application", "{\"name\":\"notepad\"}")]),
-            new(ChatRole.Tool, "{\"cpu\":4}", null, "a"),
-            new(ChatRole.Tool, "not json", null, "b"),
+            new(ChatRole.Assistant, null, [new ToolCall("gemini_1_a", "get_system_status", "{}"), new ToolCall("gemini_2_b", "open_application", "{\"name\":\"notepad\"}")]),
+            new(ChatRole.Tool, "{\"cpu\":4}", null, "gemini_1_a"),
+            new(ChatRole.Tool, "not json", null, "gemini_2_b"),
         ];
         await Client(handler).CompleteAsync(history, Tools);
 

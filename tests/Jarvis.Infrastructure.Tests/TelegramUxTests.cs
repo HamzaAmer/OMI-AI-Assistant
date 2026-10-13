@@ -90,7 +90,7 @@ public class TelegramApprovalUxTests
         await turn;
 
         Assert.Single(rig.Harness.Processes.Terminated);
-        Assert.Equal("✅ Approved — Notepad closed.", rig.Api.Edits.Last());
+        Assert.Equal("✅ Approved — Notepad force-closed.", rig.Api.Edits.Last());
         Assert.All(rig.Api.Edits, AssertClean);
         // Only the approval request and the Brain's own natural reply were ever sent as messages.
         Assert.Equal(2, rig.Api.Messages.Length);
@@ -153,8 +153,22 @@ public class TelegramApprovalUxTests
     }
 
     [Theory]
+    [InlineData(true, "close_application", "{\"target\":\"spotify\"}", "{\"status\":\"success\"}", "✅ Approved — Spotify closed.")]
+    [InlineData(true, "close_application", "{\"target\":\"win-0a1b2c3d\"}", "{\"status\":\"success\"}", "✅ Approved — The window closed.")]
+    [InlineData(true, "set_ui_text", "{\"element\":\"el-00000000-00000000\",\"text\":\"hello\"}", "{\"status\":\"success\"}", "✅ Approved — typed.")]
+    [InlineData(true, "invoke_ui_element", "{\"element\":\"el-00000000-00000000\"}", "{\"status\":\"success\"}", "✅ Approved — done.")]
+    [InlineData(false, "close_application", "{\"target\":\"notepad\"}", "{\"error\":\"Notepad did not close: it is waiting on \\\"Save changes?\\\". Nothing was forced and no answer was chosen; ask the owner what to do.\"}", "⚠️ Approved, but Notepad did not close: it is waiting on \"Save changes?\". Nothing was forced.")]
+    public void New_window_and_ui_actions_are_reported_in_plain_language(bool success, string tool, string args, string content, string expected)
+    {
+        var text = TelegramTransport.OutcomeText(tool, args, new ToolResult(success, content));
+        Assert.Equal(expected, text);
+        Assert.DoesNotContain("win-", text);
+        Assert.DoesNotContain("el-", text);
+    }
+
+    [Theory]
     [InlineData(true, "open_application", "{\"name\":\"notepad\"}", "{\"status\":\"success\",\"task\":\"SUCCEEDED\"}", "✅ Approved — Notepad opened.")]
-    [InlineData(true, "terminate_process", "{\"name\":\"notepad\"}", "{\"status\":\"success\"}", "✅ Approved — Notepad closed.")]
+    [InlineData(true, "terminate_process", "{\"name\":\"notepad\"}", "{\"status\":\"success\"}", "✅ Approved — Notepad force-closed.")]
     [InlineData(false, "open_application", "{\"name\":\"notepad\"}", "{\"error\":\"Not executed: the audit trail is unavailable, so nothing was done.\"}", "⚠️ Approved, but the action could not be completed.")]
     [InlineData(false, "open_application", "{\"name\":\"notepad\"}", "{\"error\":\"The outcome of this action is UNKNOWN: it may or may not have happened.\"}", "⚠️ The result is uncertain. JARVIS will not repeat the action automatically.")]
     public void Outcomes_are_plain_language_and_never_expose_raw_results(bool success, string tool, string args, string content, string expected)

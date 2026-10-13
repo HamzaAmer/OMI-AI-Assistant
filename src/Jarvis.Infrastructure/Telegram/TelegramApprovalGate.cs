@@ -25,6 +25,9 @@ public sealed class TelegramApprovalGate(
     private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _waiting = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _messages = new(StringComparer.Ordinal);
 
+    // Any number of approvals can be pending at once. Each has its own opaque id, its own waiter and its own message, so answering one
+    // can never release, edit or authorize another.
+
     private TimeSpan Lifetime => lifetime ?? DefaultLifetime;
 
     public async Task<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
@@ -39,14 +42,19 @@ public sealed class TelegramApprovalGate(
             store.Create(id, ownerUserId, request.ToolName, request.CanonicalArguments, request.Fingerprint, summary, Now(), Lifetime);
             var messageId = await api.SendTextAsync(
                 ownerUserId, summary, [new TelegramButton("✅ Approve", ApproveMarker + id), new TelegramButton("❌ Deny", DenyMarker + id)], cancellationToken);
-            _messages[request.Fingerprint] = messageId;
+            _messages[id] = messageId;
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(Lifetime);
             try
             {
                 var approved = await waiter.Task.WaitAsync(timeout.Token);
-                return new ApprovalDecision(request.CallId, request.Fingerprint, approved);
+                if (!approved)
+                {
+                    _messages.TryRemove(id, out _);
+                }
+
+                return new ApprovalDecision(request.CallId, request.Fingerprint, approved, id);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -54,10 +62,11 @@ public sealed class TelegramApprovalGate(
                 if (store.TryExpire(id, Now()))
                 {
                     await TryEditAsync(messageId, ExpiredText);
-                    return new ApprovalDecision(request.CallId, request.Fingerprint, false);
+                    _messages.TryRemove(id, out _);
+                    return new ApprovalDecision(request.CallId, request.Fingerprint, false, id);
                 }
 
-                return new ApprovalDecision(request.CallId, request.Fingerprint, store.Get(id)?.State == ApprovalState.Approved);
+                return new ApprovalDecision(request.CallId, request.Fingerprint, store.Get(id)?.State == ApprovalState.Approved, id);
             }
         }
         finally
@@ -66,8 +75,8 @@ public sealed class TelegramApprovalGate(
         }
     }
 
-    /// <summary>The Telegram message that asked for the call with this fingerprint, if it is still waiting for its result.</summary>
-    internal bool TryTakeMessage(string fingerprint, out int messageId) => _messages.TryRemove(fingerprint, out messageId);
+    /// <summary>The Telegram message of this one approval, if it is still waiting for its result.</summary>
+    internal bool TryTakeMessage(string approvalId, out int messageId) => _messages.TryRemove(approvalId, out messageId);
 
     /// <summary>Hands a recorded decision to the Brain turn still waiting for it. False if none is waiting (for example after a restart).</summary>
     internal bool TryResolve(string id, bool approved) => _waiting.TryGetValue(id, out var waiter) && waiter.TrySetResult(approved);

@@ -99,21 +99,22 @@ internal sealed class TelegramRig : IDisposable
     public readonly Harness Harness;
     public readonly FakeTelegram Api = new();
     public readonly TestTime Time = new(new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero));
-    public readonly CountingLlm Llm;
+    public readonly ILlmClient LlmClient;
+    public CountingLlm Llm => (CountingLlm)LlmClient;
     public readonly TelegramTransport Transport;
     public readonly BrainService Brain;
     public readonly PendingApprovalStore Store;
     private readonly bool _ownsHarness;
 
-    public TelegramRig(CountingLlm llm, Harness? existing = null)
+    public TelegramRig(ILlmClient llm, Harness? existing = null, CommandScheduler? scheduler = null)
     {
         _ownsHarness = existing is null;
         Harness = existing ?? new Harness(new RecordingProcesses(new ProcessInfo("notepad", 4242, 1, 1)));
-        Llm = llm;
+        LlmClient = llm;
         var store = Store = new PendingApprovalStore(Harness.Database);
         var gate = new TelegramApprovalGate(Api, store, Owner, Time);
         Brain = new BrainService(llm, Harness.Registry, gate);
-        Transport = new TelegramTransport(Api, Owner, Brain, gate, store, Harness.Registry, Time, TextWriter.Null);
+        Transport = new TelegramTransport(Api, Owner, Brain, gate, store, Harness.Registry, Time, TextWriter.Null, scheduler);
     }
 
     public static LlmResponse Call(string name, string args) => new(null, [new ToolCall("c1", name, args)], "t/model");
@@ -318,14 +319,16 @@ public class TelegramTransportTests
     }
 
     [Fact]
-    public async Task A_question_asked_while_an_approval_is_pending_waits_and_causes_no_duplicate_side_effect()
+    public async Task A_question_asked_while_an_approval_is_pending_is_answered_at_once_and_causes_no_duplicate_side_effect()
     {
-        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, TelegramRig.Say("opened"), TelegramRig.Call("get_system_status", "{}"), TelegramRig.Say("status ok")));
+        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, TelegramRig.Call("get_system_status", "{}"), TelegramRig.Say("status ok"), TelegramRig.Say("opened")));
         var first = rig.Transport.HandleAsync(TelegramRig.Text("open notepad"), default);
         var approve = (await rig.Api.WaitForButtonsAsync()).Buttons![0].Data;
         var second = rig.Transport.HandleAsync(TelegramRig.Text("how is my pc"), default);
-        await Task.Delay(50);
-        Assert.False(second.IsCompleted);
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(first.IsCompleted);
+        Assert.Contains(rig.Api.Messages, m => m.Text == "status ok");
+        Assert.DoesNotContain(rig.Api.Messages, m => m.Text.Contains("busy"));
 
         await rig.Transport.HandleAsync(TelegramRig.Press(approve), default);
         await Task.WhenAll(first, second);
@@ -355,7 +358,7 @@ public class TelegramTransportTests
         Assert.Equal(0, after.Llm.Calls);
         Assert.Single(before.Harness.Processes.Terminated);
         Assert.Equal(["Approved"], restarted.Scalars("SELECT state FROM pending_approvals"));
-        Assert.Equal("✅ Approved — Notepad closed.", after.Api.Edits.Last());
+        Assert.Equal("✅ Approved — Notepad force-closed.", after.Api.Edits.Last());
         Assert.Empty(after.Api.Messages);
         Assert.Equal(["SUCCEEDED"], restarted.Scalars("SELECT json_extract(json, '$.state') FROM tasks"));
         Assert.NotEmpty(restarted.AuditLines);

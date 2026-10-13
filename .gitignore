@@ -50,3 +50,7 @@ TestResults/
 *.db-shm
 audit.jsonl
 events.jsonl
+
+# Test run artifacts (hang dumps, trx)
+*.dmp
+*.trx

@@ -9,7 +9,8 @@ namespace Jarvis.Infrastructure.Telegram;
 /// Text goes to the same <see cref="BrainService"/>; Approve/Deny callbacks are recorded once in the durable store and either
 /// release the waiting Brain turn or, if the process restarted meanwhile, run the stored approved call through the same registry tool
 /// (and so the same protected Application path). This class never touches Windows itself.
-/// Brain turns are serialized: one conversation, one turn at a time.
+/// Every text message becomes its own command on the scheduler and is accepted at once: several can run at the same time, each with
+/// its own approvals, and results are sent as each one finishes.
 /// </summary>
 public sealed class TelegramTransport(
     ITelegramApi api,
@@ -19,15 +20,17 @@ public sealed class TelegramTransport(
     PendingApprovalStore store,
     ToolRegistry registry,
     TimeProvider time,
-    TextWriter log)
+    TextWriter log,
+    CommandScheduler? scheduler = null)
 {
+    private readonly CommandScheduler _scheduler = scheduler ?? new CommandScheduler();
+
     public const int MaxMessageLength = 3800;
 
     public const string HelpText =
         "JARVIS is here. Write to me in Arabic or English: ask about this computer, or ask me to open or close an application. " +
         "Anything that changes the computer needs your Approve tap first.\n/help shows this message.";
 
-    private readonly SemaphoreSlim _turn = new(1, 1);
     private readonly ConcurrentDictionary<Task, byte> _inFlight = new();
 
     /// <summary>Long-polls Telegram until cancelled. Transient errors are logged by type only and retried with a growing pause.</summary>
@@ -68,6 +71,7 @@ public sealed class TelegramTransport(
             }
         }
 
+        await _scheduler.StopAsync();
         try
         {
             await Task.WhenAll(_inFlight.Keys);
@@ -78,27 +82,33 @@ public sealed class TelegramTransport(
         }
     }
 
-    /// <summary>Handles one update in the background so a Brain turn waiting for approval never blocks the callback that resolves it.</summary>
+    /// <summary>
+    /// Starts handling one update without waiting for it. A message is submitted to the scheduler before the first await, so intake
+    /// is never held up by earlier commands, and a command waiting for approval never blocks the callback that resolves it.
+    /// </summary>
     private void Dispatch(TelegramUpdate update, CancellationToken cancellationToken)
     {
-        var task = Task.Run(async () =>
-        {
-            try
-            {
-                await HandleAsync(update, cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-            }
-            catch (Exception failure)
-            {
-                log.WriteLine($"Could not handle a Telegram update ({failure.GetType().Name}).");
-            }
-        });
+        var task = HandleSafelyAsync(update, cancellationToken);
         _inFlight[task] = 0;
         _ = task.ContinueWith(t => _inFlight.TryRemove(t, out _), TaskScheduler.Default);
     }
 
+    private async Task HandleSafelyAsync(TelegramUpdate update, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await HandleAsync(update, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception failure)
+        {
+            log.WriteLine($"Could not handle a Telegram update ({failure.GetType().Name}).");
+        }
+    }
+
+    /// <summary>Handles one update. For a text message it returns when that command has finished; other messages are not held up by it.</summary>
     public async Task HandleAsync(TelegramUpdate update, CancellationToken cancellationToken)
     {
         if (update.Message is { } message)
@@ -132,36 +142,32 @@ public sealed class TelegramTransport(
             return;
         }
 
-        if (_turn.CurrentCount == 0)
-        {
-            await api.SendTextAsync(ownerUserId, "I am still busy with your previous request. If it is waiting for your approval, only its Approve/Deny buttons can answer it; typing cannot. Your message is queued.", null, cancellationToken);
-        }
+        // Accepted at once. Typing in a message never answers an approval; only the buttons do.
+        var command = _scheduler.Submit(token => RunCommandAsync(text, token));
+        using var link = cancellationToken.Register(command.Cancel);
+        await command.Completion;
+        cancellationToken.ThrowIfCancellationRequested();
+    }
 
-        await _turn.WaitAsync(cancellationToken);
+    private async Task RunCommandAsync(string text, CancellationToken cancellationToken)
+    {
+        using var typing = KeepTyping(cancellationToken);
+        BrainReply reply;
         try
         {
-            using var typing = KeepTyping(cancellationToken);
-            BrainReply reply;
-            try
-            {
-                reply = await brain.RespondAsync(text, cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                await SendAsync("Something went wrong while handling that. Nothing was retried. Please try again.", cancellationToken);
-                return;
-            }
-
-            await SendAsync(reply.Failed ? "⚠️ " + reply.Text : reply.Text, cancellationToken);
+            reply = await brain.RespondAsync(text, cancellationToken);
         }
-        finally
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            _turn.Release();
+            throw;
         }
+        catch (Exception)
+        {
+            await SendAsync("Something went wrong while handling that. Nothing was retried. Please try again.", cancellationToken);
+            return;
+        }
+
+        await SendAsync(reply.Failed ? "⚠️ " + reply.Text : reply.Text, cancellationToken);
     }
 
     private async Task HandleCallbackAsync(TelegramCallback callback, CancellationToken cancellationToken)
@@ -250,7 +256,7 @@ public sealed class TelegramTransport(
     /// <summary>Called after the protected executor finished an approved call from a live Brain turn: the approval message shows the outcome.</summary>
     public async Task OnExecutedAsync(string toolName, ToolArguments arguments, ToolResult result)
     {
-        if (arguments.ApprovalFingerprint is { } fingerprint && gate.TryTakeMessage(fingerprint, out var messageId))
+        if (arguments.ApprovalId is { } approvalId && gate.TryTakeMessage(approvalId, out var messageId))
         {
             try
             {
@@ -272,9 +278,22 @@ public sealed class TelegramTransport(
             return toolName switch
             {
                 Windows.WindowsTools.OpenApplication => $"✅ Approved — {name} opened.",
-                Windows.WindowsTools.TerminateProcess => $"✅ Approved — {name} closed.",
+                Windows.WindowsTools.TerminateProcess => $"✅ Approved — {name} force-closed.",
+                Windows.WindowsTools.CloseApplication => $"✅ Approved — {name} closed.",
+                Windows.WindowsTools.SetUiText => "✅ Approved — typed.",
+                Windows.WindowsTools.InvokeUiElement => "✅ Approved — done.",
+                Windows.WindowsTools.ScrollUi => "✅ Approved — scrolled.",
+                Windows.WindowsTools.SetUiRange => "✅ Approved — adjusted.",
                 _ => "✅ Approved — done.",
             };
+        }
+
+        if (result.Content.Contains("did not close", StringComparison.Ordinal))
+        {
+            var message = ErrorMessage(result.Content);
+            var cut = message.IndexOf(" Nothing was forced", StringComparison.Ordinal);
+            var head = cut > 0 ? message[..cut] : "the application did not close.";
+            return $"⚠️ Approved, but {head} Nothing was forced.";
         }
 
         return result.Content.Contains("UNKNOWN", StringComparison.Ordinal)
@@ -282,15 +301,31 @@ public sealed class TelegramTransport(
             : "⚠️ Approved, but the action could not be completed.";
     }
 
+    private static string ErrorMessage(string content)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(content);
+            return document.RootElement.TryGetProperty("error", out var error) && error.GetString() is { } text ? text : string.Empty;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return string.Empty;
+        }
+    }
+
     private static string NameOf(string canonicalArguments)
     {
         try
         {
             using var document = System.Text.Json.JsonDocument.Parse(canonicalArguments);
-            if (document.RootElement.TryGetProperty("name", out var name) && name.ValueKind == System.Text.Json.JsonValueKind.String
-                && name.GetString() is { Length: > 0 } text)
+            foreach (var property in new[] { "name", "target" })
             {
-                return char.ToUpperInvariant(text[0]) + text[1..];
+                if (document.RootElement.TryGetProperty(property, out var name) && name.ValueKind == System.Text.Json.JsonValueKind.String
+                    && name.GetString() is { Length: > 0 } text)
+                {
+                    return text.StartsWith("win-", StringComparison.Ordinal) ? "The window" : char.ToUpperInvariant(text[0]) + text[1..];
+                }
             }
         }
         catch (System.Text.Json.JsonException)

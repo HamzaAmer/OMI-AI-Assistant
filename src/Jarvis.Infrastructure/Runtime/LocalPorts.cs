@@ -3,6 +3,7 @@ using Jarvis.Core.Failure;
 using Jarvis.Core.Identity;
 using Jarvis.Core.Lifecycle;
 using Jarvis.Infrastructure.Apps;
+using Jarvis.Infrastructure.Desktop;
 using Microsoft.Data.Sqlite;
 
 namespace Jarvis.Infrastructure.Runtime;
@@ -36,7 +37,7 @@ public sealed class OwnerApprovalLedger
     {
         lock (_gate)
         {
-            if (invocation.Kind.IsLowRisk())
+            if (invocation.Kind.IsAlwaysLowRisk())
             {
                 throw new InvalidOperationException("A low-risk capability is authorized by policy, not by an owner approval.");
             }
@@ -51,7 +52,7 @@ public sealed class OwnerApprovalLedger
     {
         lock (_gate)
         {
-            if (!invocation.Kind.IsLowRisk())
+            if (invocation.Kind.AlwaysNeedsOwner())
             {
                 throw new InvalidOperationException("Only a low-risk capability can be authorized by a policy grant.");
             }
@@ -71,13 +72,23 @@ public sealed class OwnerApprovalLedger
         }
     }
 
+    /// <summary>
+    /// Which kind of authorization the invocation must carry. Fixed kinds decide it themselves; a context-classified kind (a UI control) must
+    /// be told by the caller, from the live classification, and is refused if it is not.
+    /// </summary>
+    private static bool? ExpectedStanding(LocalCapabilityInvocation invocation, bool? lowRisk) =>
+        invocation.Kind.IsAlwaysLowRisk() ? true
+        : invocation.Kind.AlwaysNeedsOwner() ? false
+        : lowRisk;
+
     /// <summary>Allows the approved invocation exactly once. Anything else (no approval, another invocation, already used) is refused.</summary>
-    public EvidenceReference? TryAuthorize(TaskId taskId, LocalCapabilityInvocation invocation)
+    public EvidenceReference? TryAuthorize(TaskId taskId, LocalCapabilityInvocation invocation, bool? lowRisk = null)
     {
         lock (_gate)
         {
-            if (!_byTask.TryGetValue(taskId.Value, out var ticket) || ticket.Authorized || !ticket.Invocation.Equals(invocation)
-                || ticket.Standing != invocation.Kind.IsLowRisk())
+            if (ExpectedStanding(invocation, lowRisk) is not { } expectStanding
+                || !_byTask.TryGetValue(taskId.Value, out var ticket) || ticket.Authorized || !ticket.Invocation.Equals(invocation)
+                || ticket.Standing != expectStanding)
             {
                 return null;
             }
@@ -88,14 +99,15 @@ public sealed class OwnerApprovalLedger
     }
 
     /// <summary>The Capability Runtime's independent check that this authorization was issued for exactly this Task and invocation.</summary>
-    public bool Verify(EvidenceReference authorization, TaskId taskId, LocalCapabilityInvocation invocation)
+    public bool Verify(EvidenceReference authorization, TaskId taskId, LocalCapabilityInvocation invocation, bool? lowRisk = null)
     {
         lock (_gate)
         {
-            return _byTask.TryGetValue(taskId.Value, out var ticket)
+            return ExpectedStanding(invocation, lowRisk) is { } expectStanding
+                   && _byTask.TryGetValue(taskId.Value, out var ticket)
                    && ticket.Authorized
                    && ticket.Invocation.Equals(invocation)
-                   && ticket.Standing == invocation.Kind.IsLowRisk()
+                   && ticket.Standing == expectStanding
                    && authorization.Value == $"{(ticket.Standing ? "policy-authorization" : "owner-authorization")}:{ticket.Id}";
         }
     }
@@ -107,25 +119,27 @@ public sealed class OwnerApprovalLedger
 /// if the catalog still says the application is launchable and not restricted), closing an application only by the owner's approval.
 /// Everything else is denied. No wildcard authority, no model input.
 /// </summary>
-public sealed class LocalOwnerPolicy(OwnerApprovalLedger ledger, IApplicationCatalog catalog) : ICapabilityPolicyDecisionPort
+public sealed class LocalOwnerPolicy(OwnerApprovalLedger ledger, IApplicationCatalog catalog, DesktopControl? desktop = null) : ICapabilityPolicyDecisionPort
 {
+    private readonly ActionClassifier _classifier = new(catalog, desktop ?? DesktopControl.Default);
+
     public Task<CapabilityPolicyDecision> DecideAsync(CapabilityPolicyRequest request, CancellationToken cancellationToken = default)
     {
-        CapabilityPolicyDecision decision = request.Invocation is LocalCapabilityInvocation invocation
-                                            && Enum.IsDefined(invocation.Kind)
-                                            && ClassificationAllows(invocation)
-                                            && ledger.TryAuthorize(request.TaskId, invocation) is { } authorization
-            ? new CapabilityPolicyDecision.Allow(authorization)
-            : new CapabilityPolicyDecision.Deny();
+        // The class is decided again here from the live catalog and desktop: the window, the control and the application must still be
+        // what was asked for, and the authorization on file must be of the kind that class requires.
+        CapabilityPolicyDecision decision = new CapabilityPolicyDecision.Deny();
+        if (request.Invocation is LocalCapabilityInvocation invocation && Enum.IsDefined(invocation.Kind))
+        {
+            var verdict = _classifier.Classify(invocation);
+            if (verdict.Class != ActionClass.Deny
+                && ledger.TryAuthorize(request.TaskId, invocation, verdict.Class == ActionClass.LowRisk) is { } authorization)
+            {
+                decision = new CapabilityPolicyDecision.Allow(authorization);
+            }
+        }
+
         return Task.FromResult(decision);
     }
-
-    private bool ClassificationAllows(LocalCapabilityInvocation invocation) => invocation.Kind switch
-    {
-        LocalCapabilityKind.OpenInstalledApplication => catalog.ById(invocation.Name) is { Restricted: false },
-        LocalCapabilityKind.TerminateProcess => true,
-        _ => false,
-    };
 }
 
 /// <summary>A Task created for an authorized action is ready exactly when its authorization (owner approval or policy grant) exists. That is the cause.</summary>

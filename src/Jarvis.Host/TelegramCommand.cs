@@ -13,6 +13,9 @@ namespace Jarvis.Host;
 /// </summary>
 public static class TelegramCommand
 {
+    internal static int IntSetting(Func<string, string?> get, string name, int fallback, int min, int max) =>
+        int.TryParse(get(name), out var value) && value >= min && value <= max ? value : fallback;
+
     public static async Task<int> RunAsync(
         Func<string, string?> getEnvironmentVariable,
         Func<LlmSettings, ILlmClient> createLlm,
@@ -25,7 +28,7 @@ public static class TelegramCommand
         CancellationToken cancellationToken = default)
     {
         if (!TelegramSettings.TryLoad(getEnvironmentVariable, out var telegram, out var problem)
-            || !LlmSettings.TryLoadSelected(getEnvironmentVariable, out var llm, out problem))
+            || !LlmSettings.TryLoadChain(getEnvironmentVariable, out var chain, out problem))
         {
             error.WriteLine(problem);
             return 1;
@@ -37,8 +40,14 @@ public static class TelegramCommand
         var gate = new TelegramApprovalGate(api, store, telegram.OwnerUserId, time);
         var observed = new ObservedExecutor(runtime.Executor);
         var registry = WindowsTools.CreateRegistry(systemStatus, observed);
-        var brain = new BrainService(createLlm(llm), registry, gate);
-        var transport = new TelegramTransport(api, telegram.OwnerUserId, brain, gate, store, registry, time, output);
+
+        // Commands run concurrently on a bounded scheduler. Provider calls have their own, smaller bound so a burst of messages cannot
+        // exceed the provider's quota. A command waiting for an approval does not hold a slot.
+        var scheduler = new CommandScheduler(IntSetting(getEnvironmentVariable, "JARVIS_MAX_CONCURRENT_COMMANDS", 6, 1, 32));
+        var llm = chain[0];
+        var llmClient = new BoundedLlmClient(LlmClientFactory.CreateChain(chain, createLlm, line => output.WriteLine(line)), IntSetting(getEnvironmentVariable, "JARVIS_MAX_CONCURRENT_LLM_CALLS", 2, 1, 8));
+        var brain = new BrainService(llmClient, registry, new SlotReleasingApprovalGate(gate));
+        var transport = new TelegramTransport(api, telegram.OwnerUserId, brain, gate, store, registry, time, output, scheduler);
         observed.Executed += transport.OnExecutedAsync;
 
         output.WriteLine("JARVIS v0.1 — Telegram");

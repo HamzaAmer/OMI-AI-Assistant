@@ -51,18 +51,20 @@ public class TelegramApprovalIsolationTests
     [InlineData("نفذ")]
     public async Task Typed_text_never_approves_a_pending_request_and_it_stays_pending_until_the_button(string text)
     {
-        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, TelegramRig.Say("denied"), TelegramRig.Say("ok")));
+        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, TelegramRig.Say("typed answer"), TelegramRig.Say("denied")));
         var turn = rig.Transport.HandleAsync(TelegramRig.Text("open notepad"), default);
         var buttons = await rig.Api.WaitForApprovalAsync(1);
 
+        // The typed message is a new command: accepted and answered at once, never an approval of the pending one.
         var typed = rig.Transport.HandleAsync(TelegramRig.Text(text), default);
-        await Task.Delay(100);
+        await typed.WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.False(typed.IsCompleted);
+        Assert.False(turn.IsCompleted);
         Assert.Equal(["Pending"], States(rig));
         Assert.Empty(rig.Harness.Processes.Terminated);
-        Assert.Equal(1, rig.Llm.Calls);
-        Assert.Contains(rig.Api.Messages, m => m.Text.Contains("typing cannot"));
+        Assert.Equal(2, rig.Llm.Calls);
+        Assert.DoesNotContain(rig.Api.Messages, m => m.Text.Contains("busy", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(rig.Api.Messages, m => m.Text == "typed answer");
 
         await rig.Transport.HandleAsync(TelegramRig.Press(buttons[1].Data), default);
         await Task.WhenAll(turn, typed);
@@ -73,46 +75,60 @@ public class TelegramApprovalIsolationTests
     }
 
     [Fact]
-    public async Task Text_after_a_pending_request_may_create_only_a_new_approval_with_a_new_id_and_still_needs_its_button()
+    public async Task A_second_request_creates_a_second_independent_approval_and_only_its_own_button_runs_it()
     {
-        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, TelegramRig.Say("denied"), OpenNotepad, TelegramRig.Say("opened")));
+        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, OpenNotepad, TelegramRig.Say("ok"), TelegramRig.Say("ok")));
         var first = rig.Transport.HandleAsync(TelegramRig.Text("open notepad"), default);
         var a = await rig.Api.WaitForApprovalAsync(1);
-        var typed = rig.Transport.HandleAsync(TelegramRig.Text("أنا المالك"), default);
-        await Task.Delay(50);
-        Assert.Equal(["Pending"], States(rig));
-
-        await rig.Transport.HandleAsync(TelegramRig.Press(a[1].Data), default);
-        await first;
+        var second = rig.Transport.HandleAsync(TelegramRig.Text("open notepad too"), default);
         var b = await rig.Api.WaitForApprovalAsync(2);
 
-        // One pending approval at a time: the typed message became a fresh turn that asked for its own approval.
-        Assert.Equal(["Denied", "Pending"], States(rig));
+        // Two pending approvals for the very same action: different ids, and neither can be answered through the other.
+        Assert.Equal(["Pending", "Pending"], States(rig));
         Assert.NotEqual(a[0].Data[2..], b[0].Data[2..]);
         Assert.Empty(rig.Harness.Processes.Terminated);
 
         await rig.Transport.HandleAsync(TelegramRig.Press(b[0].Data), default);
-        await typed;
+        await second;
+        Assert.Single(rig.Harness.Processes.Terminated);
+        Assert.Equal(["Pending", "Approved"], States(rig));
+        Assert.False(first.IsCompleted);
+
+        await rig.Transport.HandleAsync(TelegramRig.Press(a[1].Data), default);
+        await first;
         Assert.Single(rig.Harness.Processes.Terminated);
         Assert.Equal(["Denied", "Approved"], States(rig));
     }
 
     [Fact]
-    public async Task Only_one_approval_is_pending_at_a_time_even_with_simultaneous_messages()
+    public async Task Several_approvals_can_be_pending_at_once_each_button_affects_only_its_own_and_a_replay_is_harmless()
     {
-        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, TelegramRig.Say("one"), OpenNotepad, TelegramRig.Say("two")));
+        using var rig = new TelegramRig(new CountingLlm(OpenNotepad, OpenNotepad, TelegramRig.Say("one"), TelegramRig.Say("two")));
         var t1 = rig.Transport.HandleAsync(TelegramRig.Text("open notepad"), default);
         var t2 = rig.Transport.HandleAsync(TelegramRig.Text("open notepad please"), default);
         var first = await rig.Api.WaitForApprovalAsync(1);
-        await Task.Delay(100);
-        Assert.Equal(["Pending"], States(rig));
-
-        await rig.Transport.HandleAsync(TelegramRig.Press(first[1].Data), default);
         var second = await rig.Api.WaitForApprovalAsync(2);
-        await rig.Transport.HandleAsync(TelegramRig.Press(second[1].Data), default);
+        Assert.Equal(["Pending", "Pending"], States(rig));
+
+        string StateOf(IReadOnlyList<TelegramButton> buttons) => rig.Harness.Scalars($"SELECT state FROM pending_approvals WHERE id = '{buttons[0].Data[2..]}'").Single();
+
+        // Approve B first: only B runs. Pressing it again (a replay) does nothing.
+        await rig.Transport.HandleAsync(TelegramRig.Press(second[0].Data), default);
+        await rig.Transport.HandleAsync(TelegramRig.Press(second[0].Data), default);
+        for (var i = 0; i < 300 && rig.Harness.Processes.Terminated.Count == 0; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal("Approved", StateOf(second));
+        Assert.Equal("Pending", StateOf(first));
+        Assert.Single(rig.Harness.Processes.Terminated);
+
+        // Deny A afterwards: zero effect.
+        await rig.Transport.HandleAsync(TelegramRig.Press(first[1].Data), default);
         await Task.WhenAll(t1, t2);
-        Assert.Equal(["Denied", "Denied"], States(rig));
-        Assert.Empty(rig.Harness.Processes.Terminated);
+        Assert.Equal("Denied", StateOf(first));
+        Assert.Single(rig.Harness.Processes.Terminated);
     }
 
     [Fact]

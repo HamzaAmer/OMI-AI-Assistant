@@ -3,6 +3,7 @@ using Jarvis.Application.Ports;
 using Jarvis.Core.Failure;
 using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
+using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.Windows;
 
 namespace Jarvis.Infrastructure.Runtime;
@@ -22,8 +23,12 @@ public sealed class LocalCapabilityRuntime(
     ExecutionJournal journal,
     OwnerApprovalLedger ledger,
     int ownProcessId,
-    IApplicationCatalog catalog) : ICapabilityRuntimePort
+    IApplicationCatalog catalog,
+    DesktopControl? desktopControl = null) : ICapabilityRuntimePort
 {
+    private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
+    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default);
+
     public Task<CapabilityExecutionResult> ExecuteAsync(CapabilityExecutionRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -58,7 +63,10 @@ public sealed class LocalCapabilityRuntime(
             return (Refused(), evidence);
         }
 
-        if (!ledger.Verify(request.Authorization, request.TaskId, invocation))
+        // The class is decided once more here, at the enforcement point, from the live catalog and desktop: nothing remembered is reused.
+        _desktop.InvalidateElements();
+        var verdict = _classifier.Classify(invocation);
+        if (verdict.Class == ActionClass.Deny || !ledger.Verify(request.Authorization, request.TaskId, invocation, verdict.Class == ActionClass.LowRisk))
         {
             return (Refused(), evidence);
         }
@@ -69,10 +77,45 @@ public sealed class LocalCapabilityRuntime(
                 return (Open(invocation), evidence);
             case LocalCapabilityKind.TerminateProcess:
                 return (Terminate(invocation), evidence);
+            case LocalCapabilityKind.FocusWindow:
+                return (Window(_desktop.Focus(invocation.Name), "window-focused"), evidence);
+            case LocalCapabilityKind.MinimizeWindow:
+                return (Window(_desktop.Minimize(invocation.Name), "window-minimized"), evidence);
+            case LocalCapabilityKind.MaximizeWindow:
+                return (Window(_desktop.Maximize(invocation.Name), "window-maximized"), evidence);
+            case LocalCapabilityKind.RestoreWindow:
+                return (Window(_desktop.Restore(invocation.Name), "window-restored"), evidence);
+            case LocalCapabilityKind.CloseWindow:
+                return (Window(_desktop.Close(invocation.Name), "window-closed"), evidence);
+            case LocalCapabilityKind.CloseAllWindows:
+                return invocation.ApplicationAndCount is { } all
+                    ? (Window(_desktop.CloseAll(all.Application, all.Count), "windows-closed"), evidence)
+                    : (Refused(), evidence);
+            case LocalCapabilityKind.InvokeUiElement:
+                return _desktop.ResolveElement(invocation.Name) is ElementResolution.Found found && found.Element.PrimaryOperation is { } operation
+                    ? (Window(_desktop.Operate(invocation.Name, operation, null), "ui-operated"), evidence)
+                    : (Refused(), evidence);
+            case LocalCapabilityKind.SetUiText:
+                return (Window(_desktop.Operate(invocation.ElementPart, UiOperation.SetText, invocation.TextPart), "ui-text-set"), evidence);
+            case LocalCapabilityKind.ScrollUi:
+                return invocation.TextPart == "into-view"
+                    ? (Window(_desktop.Operate(invocation.ElementPart, UiOperation.ScrollIntoView, null), "ui-scrolled"), evidence)
+                    : (Window(_desktop.Operate(invocation.ElementPart, UiOperation.Scroll, invocation.TextPart), "ui-scrolled"), evidence);
+            case LocalCapabilityKind.SetUiRange:
+                return (Window(_desktop.Operate(invocation.ElementPart, UiOperation.SetRange, invocation.TextPart), "ui-range-set"), evidence);
             default:
                 return (Refused(), evidence);
         }
     }
+
+    /// <summary>Maps what the desktop did to the Application's execution result. Every outcome here is a known one: nothing is guessed.</summary>
+    private static ExecutionResult Window(DesktopOutcome outcome, string effect) => outcome switch
+    {
+        DesktopOutcome.Done => ExecutionResult.Success(externalEffect: ExternalEffectStatus.Create(effect)),
+        DesktopOutcome.StillOpen => ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("close-requested-still-open")),
+        DesktopOutcome.TargetGone or DesktopOutcome.NotPermitted => Refused(),
+        _ => ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("no-effect")),
+    };
 
     private ExecutionResult Open(LocalCapabilityInvocation invocation)
     {
