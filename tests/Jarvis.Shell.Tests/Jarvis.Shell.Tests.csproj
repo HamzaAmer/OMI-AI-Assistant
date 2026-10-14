@@ -26,6 +26,8 @@
     <ProjectReference Include="..\..\src\Jarvis.Infrastructure\Jarvis.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Jarvis.Application\Jarvis.Application.csproj" />
     <ProjectReference Include="..\..\src\Jarvis.Core\Jarvis.Core.csproj" />
+    <ProjectReference Include="..\..\src\Jarvis.Runtime\Jarvis.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Jarvis.Ipc\Jarvis.Ipc.csproj" />
   </ItemGroup>
 
 </Project>

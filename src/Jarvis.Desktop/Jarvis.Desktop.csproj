@@ -17,8 +17,17 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jarvis.Shell\Jarvis.Shell.csproj" />
+    <ProjectReference Include="..\Jarvis.RuntimeHost\Jarvis.RuntimeHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Jarvis.Brain\Jarvis.Brain.csproj" />
     <ProjectReference Include="..\Jarvis.Infrastructure\Jarvis.Infrastructure.csproj" />
   </ItemGroup>
+
+  <!-- The runtime host is a separate process; it is copied next to the Desktop so the Desktop can start it when none is running. -->
+  <Target Name="CopyRuntimeHost" AfterTargets="Build">
+    <ItemGroup>
+      <RuntimeHostFiles Include="$(MSBuildProjectDirectory)\..\Jarvis.RuntimeHost\bin\$(Configuration)\$(TargetFramework)\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RuntimeHostFiles)" DestinationFolder="$(OutDir)%(RecursiveDir)" SkipUnchangedFiles="true" ContinueOnError="true" />
+  </Target>
 
 </Project>

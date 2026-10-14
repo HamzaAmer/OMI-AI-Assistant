@@ -64,15 +64,19 @@ public sealed class TelegramTransport(
     {
         long offset = 0;
         var pause = TimeSpan.FromSeconds(1);
+        log.WriteLine("Telegram polling starting.");
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                var updates = await api.GetUpdatesAsync(offset, 30, cancellationToken);
+                // Until the link is known to be up, ask for an immediate answer: a healthy connection then shows as connected within a
+                // second, instead of after a whole long poll. Once connected, long-poll as usual.
+                var updates = await api.GetUpdatesAsync(offset, Link == TelegramLinkState.Connected ? 30 : 0, cancellationToken);
                 Link = TelegramLinkState.Connected;
                 pause = TimeSpan.FromSeconds(1);
                 foreach (var update in updates)
                 {
+                    log.WriteLine(update.Callback is not null ? "Telegram update received (button)." : "Telegram update received (message).");
                     offset = Math.Max(offset, update.UpdateId + 1);
                     Dispatch(update, cancellationToken);
                 }
@@ -99,6 +103,7 @@ public sealed class TelegramTransport(
             }
         }
 
+        log.WriteLine("Telegram polling stopped (cancelled).");
         await _scheduler.StopAsync();
         try
         {
@@ -177,6 +182,7 @@ public sealed class TelegramTransport(
         }
 
         // Accepted at once. Typing in a message never answers an approval; only the buttons do.
+        log.WriteLine("Telegram command submitted.");
         var command = _scheduler.Submit(token => RunCommandAsync(text, token));
         using var link = cancellationToken.Register(command.Cancel);
         await command.Completion;

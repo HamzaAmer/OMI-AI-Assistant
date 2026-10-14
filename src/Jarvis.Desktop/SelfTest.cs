@@ -54,6 +54,7 @@ public sealed class SelfTest
         {
             var split = line.IndexOf(' ');
             var verb = split < 0 ? line : line[..split];
+            File.AppendAllText(_report + ".progress", $"{DateTime.Now:HH:mm:ss.fff} step: {line.Split(' ')[0]}{Environment.NewLine}");
             var rest = split < 0 ? string.Empty : line[(split + 1)..].Trim();
             switch (verb.ToUpperInvariant())
             {
@@ -87,6 +88,7 @@ public sealed class SelfTest
 
                     if (verb is "DENY" or "APPROVE" && command is not null)
                     {
+                        File.AppendAllText(_report + ".progress", $"{DateTime.Now:HH:mm:ss.fff} answering{Environment.NewLine}");
                         await Answer(command, approve: verb == "APPROVE", ui, log, window, _snapshot);
                     }
 

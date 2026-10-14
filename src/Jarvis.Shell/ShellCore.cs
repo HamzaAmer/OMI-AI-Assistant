@@ -9,6 +9,12 @@ public sealed class ShellCoreOptions
 {
     public ProgressBoard? Progress { get; init; }
 
+    /// <summary>Progress from somewhere that is not this process (the runtime). Takes precedence over <see cref="Progress"/>.</summary>
+    public IProgressSource? ProgressSource { get; init; }
+
+    /// <summary>The "About you" panel source. Takes precedence over <see cref="Memory"/>.</summary>
+    public IMemoryPanel? MemoryPanel { get; init; }
+
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
     public IStatusSource? Status { get; init; }
@@ -46,9 +52,11 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
 
     private static readonly AsyncLocal<CommandViewModel?> Pending = new();
 
-    private readonly BrainService _brain;
-    private readonly CommandScheduler _scheduler;
+    private readonly IRuntimeBrain _brain;
+    private readonly ICommandSubmitter _submitter;
     private readonly IApprovalAuthority _approvals;
+    private readonly IMemoryPanel? _memory;
+    private readonly IProgressSource? _progress;
     private readonly IShellDispatcher _ui;
     private readonly ShellCoreOptions _options;
     private readonly ConcurrentDictionary<string, CommandViewModel> _byBrainId = new(StringComparer.Ordinal);
@@ -65,19 +73,28 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     private int _nudge;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
 
+    /// <summary>The in-process shell: it runs commands on this Brain and scheduler.</summary>
     public ShellCore(BrainService brain, CommandScheduler scheduler, IApprovalAuthority approvals, IShellDispatcher ui, ShellCoreOptions? options = null)
+        : this(new LocalRuntimeBrain(brain), new SchedulerSubmitter(scheduler), approvals, ui, options)
+    {
+    }
+
+    /// <summary>The general shell: any runtime that can take requests and report their lifecycle (in-process or the always-on one).</summary>
+    public ShellCore(IRuntimeBrain brain, ICommandSubmitter submitter, IApprovalAuthority approvals, IShellDispatcher ui, ShellCoreOptions? options = null)
     {
         _brain = brain;
-        _scheduler = scheduler;
+        _submitter = submitter;
         _approvals = approvals;
         _ui = ui;
         _options = options ?? new ShellCoreOptions();
+        _memory = _options.MemoryPanel ?? (_options.Memory is { } service ? new LocalMemoryPanel(service) : null);
+        _progress = _options.ProgressSource ?? (_options.Progress is { } board ? new BoardProgressSource(board) : null);
         brain.Observer = this;
         approvals.Raised += OnApprovalRaised;
         approvals.Resolved += OnApprovalResolved;
-        if (_options.Memory is { } memory)
+        if (_memory is not null)
         {
-            memory.Changed += RefreshMemory;
+            _memory.Changed += RefreshMemory;
             RefreshMemory();
         }
     }
@@ -96,15 +113,15 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     /// <summary>Re-reads personal memory into <see cref="MemoryGroups"/>. Called when memory changes, from any transport.</summary>
     public void RefreshMemory()
     {
-        if (_options.Memory is not { } memory)
+        if (_memory is null)
         {
             return;
         }
 
-        List<Jarvis.Memory.MemoryRecord> records;
+        List<MemoryRow> records;
         try
         {
-            records = [.. memory.List()];
+            records = [.. _memory.Items()];
         }
         catch (Exception)
         {
@@ -133,13 +150,8 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
 
     private void ForgetMemory(Jarvis.Memory.MemoryCategory category, string key)
     {
-        if (_options.Memory is not { } memory)
-        {
-            return;
-        }
-
         // One specific item the owner pointed at: the same service and rules as "forget" from any transport.
-        memory.Forget(memory.PlanForget(category, key, null), CommandOrigin.Desktop);
+        _memory?.Forget(category, key);
     }
 
     public StatusViewModel Status { get; } = new();
@@ -205,7 +217,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     public bool VoiceAvailable => false;
 
     /// <summary>True when personal memory is available, so the "About you" panel (and its import) is shown.</summary>
-    public bool MemoryEnabled => _options.Memory is not null;
+    public bool MemoryEnabled => _memory is not null;
 
     private MemoryImportPreview? _importPreview;
 
@@ -227,7 +239,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     /// <summary>Reads and checks a profile file locally and shows what it would do. Nothing is stored and no model is involved.</summary>
     public void PrepareImport(string path)
     {
-        if (_options.Memory is not { } memory)
+        if (_memory is null)
         {
             return;
         }
@@ -248,21 +260,17 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             }
             else
             {
-                var parsed = Jarvis.Memory.MemoryImportParser.Parse(File.ReadAllText(path));
-                if (!parsed.Ok)
-                {
-                    preview = MemoryImportPreview.Failed(name, parsed.Error!);
-                }
-                else
-                {
-                    var plan = memory.PlanImport(parsed.Candidates!, parsed.Warnings);
-                    preview = MemoryImportPreview.From(name, plan, plan.HasChanges ? memory.Stage(plan) : null);
-                }
+                // The file is only read here; parsing, policy and planning happen where the memory lives.
+                preview = _memory.Prepare(name, File.ReadAllText(path));
             }
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
             preview = MemoryImportPreview.Failed(name, "The file could not be read.");
+        }
+        catch (RuntimeUnavailableException)
+        {
+            preview = MemoryImportPreview.Failed(name, "JARVIS is not running. Start the runtime and try again.");
         }
 
         _ui.Post(() => ImportPreview = preview);
@@ -272,7 +280,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     {
         if (_importPreview?.Token is { } token)
         {
-            _options.Memory?.Discard(token);
+            _memory?.Discard(token);
         }
 
         _ui.Post(() => ImportPreview = null);
@@ -302,7 +310,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             UpdateOrb();
         });
 
-        var handle = _scheduler.Submit(async cancellation =>
+        var cancelImport = _submitter.Submit(async cancellation =>
         {
             using var origin = CommandOrigin.Begin(CommandOrigin.Desktop);
             Pending.Value = vm;
@@ -314,6 +322,10 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             {
                 Finish(vm, CommandPhase.Cancelled, null);
             }
+            catch (RuntimeUnavailableException offline)
+            {
+                Finish(vm, CommandPhase.Failed, offline.Message);
+            }
             catch (Exception)
             {
                 Finish(vm, CommandPhase.Failed, "The import could not be completed. Nothing was changed.");
@@ -323,7 +335,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
                 Pending.Value = null;
             }
         });
-        vm.CancelAction = handle.Cancel;
+        vm.CancelAction = cancelImport;
         return vm;
     }
 
@@ -358,7 +370,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             UpdateOrb();
         });
 
-        var handle = _scheduler.Submit(async token =>
+        var cancelCommand = _submitter.Submit(async token =>
         {
             using var origin = CommandOrigin.Begin(CommandOrigin.Desktop);
             Pending.Value = vm;
@@ -370,6 +382,11 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             {
                 Finish(vm, CommandPhase.Cancelled, null);
             }
+            catch (RuntimeUnavailableException offline)
+            {
+                // The runtime itself is away: say so, and do not blame the AI provider.
+                Finish(vm, CommandPhase.Failed, offline.Message);
+            }
             catch (Exception)
             {
                 Finish(vm, CommandPhase.Failed, FriendlyUnavailable);
@@ -380,7 +397,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
                 Pending.Value = null;
             }
         });
-        vm.CancelAction = handle.Cancel;
+        vm.CancelAction = cancelCommand;
         return vm;
     }
 
@@ -755,7 +772,7 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     private void RebuildTasks()
     {
         var now = _options.Time.GetUtcNow();
-        var active = _options.Progress?.Active() ?? [];
+        var active = _progress?.Active() ?? [];
         var tasks = new List<ActiveTaskItem>();
         foreach (var vm in Conversation.Where(c => c.IsRunning))
         {

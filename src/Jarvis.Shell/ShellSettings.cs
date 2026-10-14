@@ -5,7 +5,11 @@ namespace Jarvis.Shell;
 /// <summary>The few shell preferences. No secrets, no conversation, no second database: just how the window should behave.</summary>
 public sealed record ShellSettings
 {
+    /// <summary>Open the Desktop window at login (separate from starting the runtime).</summary>
     public bool StartAtLogin { get; init; }
+
+    /// <summary>Start the JARVIS runtime at login, without any window.</summary>
+    public bool StartRuntimeAtLogin { get; init; }
 
     public bool MinimizeToTray { get; init; } = true;
 

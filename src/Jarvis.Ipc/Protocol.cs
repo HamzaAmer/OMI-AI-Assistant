@@ -1,0 +1,143 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Jarvis.Ipc;
+
+/// <summary>The wire contract between the JARVIS runtime and a client (the Desktop). Local, per-user, versioned, bounded.</summary>
+public static class IpcProtocol
+{
+    /// <summary>Bumped on any incompatible change. A client and runtime with different versions refuse each other; nothing is guessed.</summary>
+    public const int Version = 1;
+
+    /// <summary>The largest single message. Bigger payloads (files, screenshots) never cross the pipe: only their location does.</summary>
+    public const int MaxFrameBytes = 4 * 1024 * 1024;
+
+    public const string VersionMismatchMessage = "Desktop and Runtime versions do not match.";
+
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>One pipe per data directory (one owner profile). Not guessable across profiles, and the pipe itself is current-user only.</summary>
+    public static string PipeName(string dataDirectory)
+    {
+        var normalized = Path.GetFullPath(dataDirectory).TrimEnd('\\').ToUpperInvariant();
+        return "JARVIS.Runtime." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..24];
+    }
+}
+
+/// <summary>Message type names. Requests and replies share an id; events (<c>ev.*</c>) are pushed by the runtime.</summary>
+public static class Msg
+{
+    public const string Hello = "hello";
+    public const string Reply = "reply";
+    public const string Ping = "ping";
+    public const string Chat = "chat";
+    public const string Invoke = "invoke";
+    public const string Cancel = "cancel";
+    public const string Approve = "approve";
+    public const string Status = "status";
+    public const string Apps = "apps";
+    public const string Quick = "quick";
+    public const string MemoryItems = "memory.items";
+    public const string MemoryPrepare = "memory.prepare";
+    public const string MemoryDiscard = "memory.discard";
+    public const string MemoryForget = "memory.forget";
+    public const string Shutdown = "shutdown";
+
+    public const string EvCommandStarted = "ev.command.started";
+    public const string EvThinking = "ev.thinking";
+    public const string EvToolStarted = "ev.tool.started";
+    public const string EvToolFinished = "ev.tool.finished";
+    public const string EvCommandFinished = "ev.command.finished";
+    public const string EvApprovalRaised = "ev.approval.raised";
+    public const string EvApprovalResolved = "ev.approval.resolved";
+    public const string EvMemoryChanged = "ev.memory.changed";
+    public const string EvTelegram = "ev.telegram";
+    public const string EvProvider = "ev.provider";
+    public const string EvProgress = "ev.progress";
+    public const string EvHealth = "ev.health";
+    public const string EvReplayBegin = "ev.replay.begin";
+    public const string EvReplayEnd = "ev.replay.end";
+    public const string EvShutdown = "ev.shutdown";
+}
+
+/// <summary>One framed message: protocol version, type, an optional request id and a JSON body.</summary>
+public sealed record IpcEnvelope(int V, string Type, string? Id, JsonElement? Body)
+{
+    public static IpcEnvelope Create(string type, object? body = null, string? id = null) =>
+        new(IpcProtocol.Version, type, id, body is null ? null : JsonSerializer.SerializeToElement(body, IpcProtocol.Json));
+
+    public T? Read<T>() => Body is { } body ? body.Deserialize<T>(IpcProtocol.Json) : default;
+}
+
+// ---- requests (client → runtime)
+public sealed record HelloBody(int Protocol, string Client);
+
+public sealed record ChatBody(string Text, string Correlation);
+
+public sealed record InvokeBody(string Label, string Tool, string ArgumentsJson, string Correlation);
+
+public sealed record CancelBody(string Correlation);
+
+public sealed record ApproveBody(string Id, bool Approve);
+
+public sealed record StatusBody(bool Full);
+
+public sealed record QuickBody(string Tool, string ArgumentsJson);
+
+public sealed record MemoryPrepareBody(string FileName, string Json);
+
+public sealed record TokenBody(string Token);
+
+public sealed record ForgetBody(string Category, string Key);
+
+// ---- replies and shared bodies
+public sealed record AckReply(bool Ok, string? Message = null);
+
+public sealed record HelloReply(bool Ok, int Protocol, string? Message, HealthDto? Health);
+
+/// <summary>The outcome of one command. No domain objects cross the pipe: only what a client needs to show.</summary>
+public sealed record ReplyDto(string Text, bool Halted, bool Failed, string? Model, int Handled, string Route, bool? LocalToolSucceeded);
+
+/// <summary>A lightweight runtime health reading. It never carries keys, tokens or memory.</summary>
+public sealed record HealthDto(
+    bool Online,
+    long UptimeSeconds,
+    string Telegram,
+    bool MemoryReady,
+    bool SchedulerReady,
+    string Provider,
+    int PendingApprovals,
+    int RunningCommands,
+    int Clients,
+    int Protocol);
+
+// ---- events (runtime → client)
+public sealed record CommandStartedEvent(string CommandId, string Text, string? Origin, string? Correlation);
+
+public sealed record CommandIdEvent(string CommandId);
+
+public sealed record ToolStartedEvent(string CommandId, string Tool, string Description, string Safety);
+
+public sealed record ToolFinishedEvent(string CommandId, string Tool, string Description, bool Success, string Content);
+
+public sealed record CommandFinishedEvent(string CommandId, ReplyDto Reply);
+
+public sealed record ApprovalRaisedEvent(string Id, string Summary, string CommandId, DateTimeOffset ExpiresAt);
+
+public sealed record ApprovalResolvedEvent(string Id, string State);
+
+public sealed record TelegramEvent(string Status);
+
+public sealed record ProviderEvent(string Line);
+
+public sealed record ProgressItemDto(string Id, string Verb, string? CommandId, int Percent, string Text);
+
+public sealed record ProgressEvent(IReadOnlyList<ProgressItemDto> Items);
+
+public sealed record MemoryRowDto(string Category, string Key, string Value);
+
+public sealed record MemoryChangedEvent(IReadOnlyList<MemoryRowDto> Items);

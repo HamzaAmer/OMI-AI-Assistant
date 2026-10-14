@@ -1,0 +1,573 @@
+using System.Collections.Concurrent;
+using System.Threading.Channels;
+using Jarvis.Brain;
+using Jarvis.Infrastructure.Computer;
+using Jarvis.Ipc;
+using Jarvis.Memory;
+using Jarvis.Shell;
+
+namespace Jarvis.Runtime;
+
+/// <summary>
+/// The pieces of the one authoritative JARVIS runtime that a client can reach. Everything here is owned by the runtime process; a
+/// client only ever sees it through <see cref="RuntimeIpcService"/>.
+/// </summary>
+public sealed class RuntimeParts
+{
+    public required BrainService Brain { get; init; }
+
+    public required CommandScheduler Scheduler { get; init; }
+
+    public required IApprovalAuthority Authority { get; init; }
+
+    public PersonalMemory? Memory { get; init; }
+
+    public IStatusSource? Status { get; init; }
+
+    public IAppSource? Apps { get; init; }
+
+    public ProgressBoard? Progress { get; init; }
+
+    /// <summary>Runs one low-risk registry tool for the client's quick actions (focus, minimize, maximize, open folder).</summary>
+    public Func<string, string, CancellationToken, Task<ToolResult>>? RunQuickTool { get; init; }
+}
+
+/// <summary>Carries which client request started the command being handled, so the first lifecycle event can be matched to it.</summary>
+internal static class RuntimeCorrelation
+{
+    public static readonly AsyncLocal<string?> Current = new();
+}
+
+/// <summary>
+/// Serves the Desktop (and any future local client) over the runtime's pipe. It owns no logic of its own: requests are handed to the
+/// same Brain, scheduler, approval authority and memory service the Telegram transport uses, and the Brain's lifecycle is mirrored as
+/// events. A client that connects late is brought up to date by replaying the recent activity, so it sees the same state.
+/// </summary>
+public sealed class RuntimeIpcService : IBrainObserver, IDisposable
+{
+    private const int MaxRememberedCommands = 30;
+    private const int MaxLoggedEvents = 600;
+    private const int MaxQueuedPerClient = 4000;
+
+    private readonly RuntimeParts _parts;
+    private readonly IMemoryPanel? _memory;
+    private readonly Action<string> _log;
+    private readonly TimeProvider _time;
+    private readonly object _gate = new();
+    private readonly List<ServerClient> _clients = [];
+    private readonly List<(string? CommandId, IpcEnvelope Envelope)> _events = [];
+    private readonly List<string> _remembered = [];
+    private readonly Dictionary<string, string> _approvalCommand = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingApprovals = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _running = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _correlations = new(StringComparer.Ordinal);
+    private readonly DateTimeOffset _started;
+    private readonly Timer _progressTimer;
+    private string _telegram = TelegramStatus.NotConfigured.ToString();
+    private string _provider = AiAvailability.Available.ToString();
+    private IReadOnlyList<ProgressItemDto> _lastProgress = [];
+
+    public RuntimeIpcService(RuntimeParts parts, Action<string>? log = null, TimeProvider? time = null)
+    {
+        _parts = parts;
+        _log = log ?? (_ => { });
+        _time = time ?? TimeProvider.System;
+        _started = _time.GetUtcNow();
+        if (parts.Memory is { } memory)
+        {
+            _memory = new LocalMemoryPanel(memory);
+            _memory.Changed += OnMemoryChanged;
+        }
+
+        parts.Brain.Observer = this;
+        parts.Authority.Raised += OnApprovalRaised;
+        parts.Authority.Resolved += OnApprovalResolved;
+        _progressTimer = new Timer(_ => PublishProgress(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>The owner asked the runtime to stop (from a client). The host decides how to shut down.</summary>
+    public event Action? ShutdownRequested;
+
+    public int ClientCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _clients.Count;
+            }
+        }
+    }
+
+    public HealthDto Health()
+    {
+        lock (_gate)
+        {
+            return new HealthDto(
+                true,
+                (long)(_time.GetUtcNow() - _started).TotalSeconds,
+                _telegram,
+                _parts.Memory is not null,
+                true,
+                _provider,
+                _pendingApprovals.Count,
+                _running.Count,
+                _clients.Count,
+                IpcProtocol.Version);
+        }
+    }
+
+    // ------------------------------------------------------------------ status the runtime learns from its own parts
+
+    public void SetTelegram(TelegramStatus status)
+    {
+        lock (_gate)
+        {
+            _telegram = status.ToString();
+        }
+
+        _log("telegram: " + status);
+        Publish(IpcEnvelope.Create(Msg.EvTelegram, new TelegramEvent(status.ToString())));
+        PublishHealth();
+    }
+
+    /// <summary>One sanitized provider-failover diagnostic line (names and failure classes only, never keys or text).</summary>
+    public void NoteProviderLine(string line)
+    {
+        var next = line.Contains("answered by none", StringComparison.OrdinalIgnoreCase) ? AiAvailability.Unavailable
+            : line.Contains("->", StringComparison.Ordinal) || line.Contains("resting", StringComparison.OrdinalIgnoreCase) ? AiAvailability.Degraded
+            : line.Contains("ok;", StringComparison.OrdinalIgnoreCase) ? AiAvailability.Available
+            : (AiAvailability?)null;
+        if (next is { } state)
+        {
+            bool changed;
+            lock (_gate)
+            {
+                changed = _provider != state.ToString();
+                _provider = state.ToString();
+            }
+
+            if (changed)
+            {
+                _log("providers: " + state);
+            }
+        }
+
+        Publish(IpcEnvelope.Create(Msg.EvProvider, new ProviderEvent(line)));
+        PublishHealth();
+    }
+
+    public void AnnounceShutdown() => Publish(IpcEnvelope.Create(Msg.EvShutdown));
+
+    // ------------------------------------------------------------------ connections
+
+    public async Task HandleConnectionAsync(IpcChannel channel, CancellationToken cancellationToken)
+    {
+        IpcEnvelope? hello;
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            hello = await channel.ReceiveAsync(timeout.Token);
+        }
+
+        if (hello is null || hello.Type != Msg.Hello)
+        {
+            return;
+        }
+
+        var body = hello.Read<HelloBody>();
+        if (hello.V != IpcProtocol.Version || body is null || body.Protocol != IpcProtocol.Version)
+        {
+            _log($"client refused: protocol {body?.Protocol.ToString() ?? "?"} (this runtime speaks {IpcProtocol.Version})");
+            await channel.SendAsync(
+                IpcEnvelope.Create(Msg.Reply, new HelloReply(false, IpcProtocol.Version, IpcProtocol.VersionMismatchMessage, null), hello.Id),
+                cancellationToken);
+            return;
+        }
+
+        var client = new ServerClient(channel);
+        using var closed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        client.Writer = Task.Run(() => WriteLoopAsync(client, closed.Token));
+        lock (_gate)
+        {
+            client.Enqueue(IpcEnvelope.Create(Msg.Reply, new HelloReply(true, IpcProtocol.Version, null, HealthLocked()), hello.Id));
+            client.Enqueue(IpcEnvelope.Create(Msg.EvTelegram, new TelegramEvent(_telegram)));
+            client.Enqueue(IpcEnvelope.Create(Msg.EvProvider, new ProviderEvent(_provider == nameof(AiAvailability.Unavailable) ? "answered by none" : _provider == nameof(AiAvailability.Degraded) ? "degraded ->" : "ok;")));
+            if (_memory is not null)
+            {
+                client.Enqueue(IpcEnvelope.Create(Msg.EvMemoryChanged, new MemoryChangedEvent(MemoryRows())));
+            }
+
+            client.Enqueue(IpcEnvelope.Create(Msg.EvReplayBegin));
+            foreach (var (_, envelope) in _events)
+            {
+                client.Enqueue(envelope);
+            }
+
+            client.Enqueue(IpcEnvelope.Create(Msg.EvReplayEnd));
+            _clients.Add(client);
+        }
+
+        _log("client connected: " + (body.Client.Length > 40 ? body.Client[..40] : body.Client));
+        PublishHealth();
+        try
+        {
+            while (await channel.ReceiveAsync(cancellationToken) is { } message)
+            {
+                if (message.V != IpcProtocol.Version)
+                {
+                    _log("client dropped: message with a different protocol version");
+                    break;
+                }
+
+                var request = message;
+                _ = Task.Run(() => DispatchAsync(client, request, cancellationToken), cancellationToken);
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _clients.Remove(client);
+            }
+
+            client.Queue.Writer.TryComplete();
+            await closed.CancelAsync();
+            try
+            {
+                await client.Writer.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (Exception failure) when (failure is TimeoutException or OperationCanceledException)
+            {
+                // The writer ends with the connection.
+            }
+
+            _log("client disconnected");
+            PublishHealth();
+        }
+    }
+
+    // Health() takes the gate; the connection handshake already holds it.
+    private HealthDto HealthLocked() => new(
+        true,
+        (long)(_time.GetUtcNow() - _started).TotalSeconds,
+        _telegram,
+        _parts.Memory is not null,
+        true,
+        _provider,
+        _pendingApprovals.Count,
+        _running.Count,
+        _clients.Count + 1,
+        IpcProtocol.Version);
+
+    private static async Task WriteLoopAsync(ServerClient client, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var envelope in client.Queue.Reader.ReadAllAsync(cancellationToken))
+            {
+                await client.Channel.SendAsync(envelope, cancellationToken);
+                Interlocked.Decrement(ref client.Backlog);
+            }
+        }
+        catch (Exception failure) when (failure is IOException or IpcProtocolException or OperationCanceledException or ObjectDisposedException)
+        {
+            client.Queue.Writer.TryComplete();
+        }
+    }
+
+    // ------------------------------------------------------------------ requests
+
+    private async Task DispatchAsync(ServerClient client, IpcEnvelope request, CancellationToken cancellationToken)
+    {
+        void Reply(object body) => client.Enqueue(IpcEnvelope.Create(Msg.Reply, body, request.Id));
+        try
+        {
+            switch (request.Type)
+            {
+                case Msg.Ping:
+                    Reply(Health());
+                    break;
+                case Msg.Chat when request.Read<ChatBody>() is { } chat:
+                    Run(client, request.Id, chat.Correlation, token => _parts.Brain.RespondAsync(chat.Text, token));
+                    break;
+                case Msg.Invoke when request.Read<InvokeBody>() is { } invoke:
+                    Run(client, request.Id, invoke.Correlation, token => _parts.Brain.InvokeToolAsync(invoke.Label, invoke.Tool, invoke.ArgumentsJson, token));
+                    break;
+                case Msg.Cancel when request.Read<CancelBody>() is { } cancel:
+                    if (_correlations.TryGetValue(cancel.Correlation, out var source))
+                    {
+                        await source.CancelAsync();
+                    }
+
+                    Reply(new AckReply(true));
+                    break;
+                case Msg.Approve when request.Read<ApproveBody>() is { } decision:
+                    Reply(new AckReply(_parts.Authority.Decide(decision.Id, decision.Approve)));
+                    break;
+                case Msg.Status when request.Read<StatusBody>() is { } status && _parts.Status is not null:
+                    Reply(await _parts.Status.ReadAsync(status.Full, cancellationToken));
+                    break;
+                case Msg.Apps:
+                    Reply(_parts.Apps?.Read() ?? []);
+                    break;
+                case Msg.Quick when request.Read<QuickBody>() is { } quick && _parts.RunQuickTool is not null:
+                    var result = await _parts.RunQuickTool(quick.Tool, quick.ArgumentsJson, cancellationToken);
+                    Reply(new AckReply(result.Success));
+                    break;
+                case Msg.MemoryItems when _memory is not null:
+                    Reply(MemoryRows());
+                    break;
+                case Msg.MemoryPrepare when request.Read<MemoryPrepareBody>() is { } prepare && _memory is not null:
+                    Reply(prepare.Json.Length > MemoryImportParser.MaxFileCharacters
+                        ? MemoryImportPreview.Failed(prepare.FileName, "The file is too large for a memory profile.")
+                        : _memory.Prepare(prepare.FileName, prepare.Json));
+                    break;
+                case Msg.MemoryDiscard when request.Read<TokenBody>() is { } token && _memory is not null:
+                    _memory.Discard(token.Token);
+                    Reply(new AckReply(true));
+                    break;
+                case Msg.MemoryForget when request.Read<ForgetBody>() is { } forget && _memory is not null
+                    && Enum.TryParse<MemoryCategory>(forget.Category, true, out var category):
+                    _memory.Forget(category, forget.Key);
+                    Reply(new AckReply(true));
+                    break;
+                case Msg.Shutdown:
+                    Reply(new AckReply(true));
+                    _log("shutdown requested by a client");
+                    ShutdownRequested?.Invoke();
+                    break;
+                default:
+                    Reply(new AckReply(false, "That request is not available."));
+                    break;
+            }
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            _log("request failed: " + failure.GetType().Name);
+            Reply(new AckReply(false, "The runtime could not complete that request."));
+        }
+    }
+
+    // A command from a client goes through the SAME scheduler, Brain and approvals as one from Telegram.
+    private void Run(ServerClient client, string? requestId, string correlation, Func<CancellationToken, Task<BrainReply>> work)
+    {
+        var cancellation = new CancellationTokenSource();
+        _correlations[correlation] = cancellation;
+        _parts.Scheduler.Submit(async token =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation.Token);
+            using var origin = CommandOrigin.Begin(CommandOrigin.Desktop);
+            RuntimeCorrelation.Current.Value = correlation;
+            ReplyDto reply;
+            try
+            {
+                reply = ToDto(await work(linked.Token));
+            }
+            catch (OperationCanceledException)
+            {
+                reply = new ReplyDto(string.Empty, false, false, null, 0, "cancelled", null);
+            }
+            catch (Exception failure)
+            {
+                _log("command failed: " + failure.GetType().Name);
+                reply = new ReplyDto("The runtime could not complete that command.", false, true, null, 0, "error", null);
+            }
+            finally
+            {
+                _correlations.TryRemove(correlation, out _);
+                cancellation.Dispose();
+            }
+
+            client.Enqueue(IpcEnvelope.Create(Msg.Reply, reply, requestId));
+        });
+    }
+
+    private static ReplyDto ToDto(BrainReply reply) =>
+        new(reply.Text, reply.Halted, reply.Failed, reply.Model, reply.ToolCallsHandled, reply.Route, reply.LocalToolSucceeded);
+
+    // ------------------------------------------------------------------ the Brain's lifecycle, mirrored
+
+    void IBrainObserver.CommandStarted(string commandId, string text, string? origin)
+    {
+        lock (_gate)
+        {
+            _running.Add(commandId);
+        }
+
+        Record(commandId, IpcEnvelope.Create(Msg.EvCommandStarted, new CommandStartedEvent(commandId, text, origin, RuntimeCorrelation.Current.Value)));
+        PublishHealth();
+    }
+
+    void IBrainObserver.Thinking(string commandId) =>
+        Record(commandId, IpcEnvelope.Create(Msg.EvThinking, new CommandIdEvent(commandId)));
+
+    void IBrainObserver.ToolStarted(string commandId, string tool, string description, ToolSafety safety) =>
+        Record(commandId, IpcEnvelope.Create(Msg.EvToolStarted, new ToolStartedEvent(commandId, tool, description, safety.ToString())));
+
+    void IBrainObserver.ToolFinished(string commandId, string tool, string description, bool success, string content) =>
+        Record(commandId, IpcEnvelope.Create(Msg.EvToolFinished, new ToolFinishedEvent(commandId, tool, description, success, content)));
+
+    void IBrainObserver.CommandFinished(string commandId, BrainReply reply)
+    {
+        lock (_gate)
+        {
+            _running.Remove(commandId);
+        }
+
+        Record(commandId, IpcEnvelope.Create(Msg.EvCommandFinished, new CommandFinishedEvent(commandId, ToDto(reply))));
+        PublishHealth();
+    }
+
+    private void OnApprovalRaised(ApprovalRaised raised)
+    {
+        lock (_gate)
+        {
+            _pendingApprovals.Add(raised.Id);
+            _approvalCommand[raised.Id] = raised.CommandId ?? string.Empty;
+        }
+
+        Record(
+            string.IsNullOrEmpty(raised.CommandId) ? null : raised.CommandId,
+            IpcEnvelope.Create(Msg.EvApprovalRaised, new ApprovalRaisedEvent(raised.Id, raised.Summary, raised.CommandId ?? string.Empty, raised.ExpiresAt)));
+        PublishHealth();
+    }
+
+    private void OnApprovalResolved(string id, ApprovalCardState state)
+    {
+        string? commandId = null;
+        lock (_gate)
+        {
+            _pendingApprovals.Remove(id);
+            if (_approvalCommand.Remove(id, out var known) && known.Length > 0)
+            {
+                commandId = known;
+            }
+        }
+
+        Record(commandId, IpcEnvelope.Create(Msg.EvApprovalResolved, new ApprovalResolvedEvent(id, state.ToString())));
+        PublishHealth();
+    }
+
+    private void OnMemoryChanged() =>
+        Publish(IpcEnvelope.Create(Msg.EvMemoryChanged, new MemoryChangedEvent(MemoryRows())));
+
+    private IReadOnlyList<MemoryRowDto> MemoryRows() =>
+        _memory is null ? [] : [.. _memory.Items().Select(r => new MemoryRowDto(r.Category.ToString(), r.Key, r.Value))];
+
+    private void PublishProgress()
+    {
+        try
+        {
+            if (_parts.Progress is null || ClientCount == 0)
+            {
+                return;
+            }
+
+            var items = _parts.Progress.Active()
+                .Select(p => new ProgressItemDto(p.Id, p.Verb, p.CommandId, p.Percent, p.Text))
+                .ToList();
+            lock (_gate)
+            {
+                if (items.SequenceEqual(_lastProgress))
+                {
+                    return;
+                }
+
+                _lastProgress = items;
+            }
+
+            Publish(IpcEnvelope.Create(Msg.EvProgress, new ProgressEvent(items)));
+        }
+        catch (Exception)
+        {
+            // Progress is presentation: a failed read never matters.
+        }
+    }
+
+    private void PublishHealth() => Publish(IpcEnvelope.Create(Msg.EvHealth, Health()));
+
+    // Command-scoped events are kept (bounded) so a client that connects later sees the same recent activity.
+    private void Record(string? commandId, IpcEnvelope envelope)
+    {
+        lock (_gate)
+        {
+            if (envelope.Type == Msg.EvCommandStarted && commandId is not null)
+            {
+                _remembered.Add(commandId);
+                while (_remembered.Count > MaxRememberedCommands)
+                {
+                    var old = _remembered[0];
+                    _remembered.RemoveAt(0);
+                    _events.RemoveAll(e => e.CommandId == old);
+                }
+            }
+
+            _events.Add((commandId, envelope));
+            while (_events.Count > MaxLoggedEvents)
+            {
+                _events.RemoveAt(0);
+            }
+
+            foreach (var client in _clients.ToList())
+            {
+                if (!client.Enqueue(envelope))
+                {
+                    _clients.Remove(client);
+                    client.Queue.Writer.TryComplete();
+                    _log("client dropped: too slow");
+                }
+            }
+        }
+    }
+
+    private void Publish(IpcEnvelope envelope)
+    {
+        lock (_gate)
+        {
+            foreach (var client in _clients.ToList())
+            {
+                if (!client.Enqueue(envelope))
+                {
+                    // A client that cannot keep up is dropped rather than letting memory grow without bound.
+                    _clients.Remove(client);
+                    client.Queue.Writer.TryComplete();
+                    _log("client dropped: too slow");
+                }
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _progressTimer.Dispose();
+        _parts.Authority.Raised -= OnApprovalRaised;
+        _parts.Authority.Resolved -= OnApprovalResolved;
+        _parts.Brain.Observer = null;
+        foreach (var source in _correlations.Values)
+        {
+            source.Cancel();
+        }
+    }
+
+    private sealed class ServerClient(IpcChannel channel)
+    {
+        public int Backlog;
+
+        public IpcChannel Channel { get; } = channel;
+
+        public Channel<IpcEnvelope> Queue { get; } = System.Threading.Channels.Channel.CreateUnbounded<IpcEnvelope>();
+
+        public Task Writer { get; set; } = Task.CompletedTask;
+
+        public bool Enqueue(IpcEnvelope envelope)
+        {
+            if (Interlocked.Increment(ref Backlog) > MaxQueuedPerClient)
+            {
+                return false;
+            }
+
+            return Queue.Writer.TryWrite(envelope);
+        }
+    }
+}

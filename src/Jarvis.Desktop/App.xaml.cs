@@ -1,54 +1,58 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using Jarvis.Ipc;
 using Jarvis.Shell;
 
 namespace Jarvis.Desktop;
 
+/// <summary>
+/// The Desktop is a client of the always-on JARVIS runtime. It owns no runtime: it connects to the running one (or asks for one to be
+/// started), shows what the runtime reports, and sends the owner's requests. Closing it never stops JARVIS.
+/// </summary>
 public partial class App : System.Windows.Application
 {
-    private ShellHost? _host;
+    private Mutex? _uiLock;
+    private RemoteRuntime? _runtime;
     private MainWindow? _window;
+    private string _dataDirectory = string.Empty;
     private int _exiting;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        _dataDirectory = Jarvis.Infrastructure.Runtime.LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable);
+        Directory.CreateDirectory(_dataDirectory);
         DispatcherUnhandledException += (_, args) =>
         {
             // A presentation fault never takes the shell (or the runtime behind it) down; it is recorded for diagnosis (type and
             // location only, no content), bounded in size.
             args.Handled = true;
-            try
-            {
-                var path = Path.Combine(Jarvis.Infrastructure.Runtime.LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable), "desktop-errors.log");
-                if (!File.Exists(path) || new FileInfo(path).Length < 64 * 1024)
-                {
-                    var top = args.Exception.StackTrace?.Split('\n').FirstOrDefault()?.Trim();
-                    File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss} {args.Exception.GetType().Name}: {args.Exception.Message} @ {top}{Environment.NewLine}");
-                }
-            }
-            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
-            {
-                // Diagnostics are best effort.
-            }
+            var top = args.Exception.StackTrace?.Split('\n').FirstOrDefault()?.Trim();
+            WriteLog("desktop-errors.log", $"{args.Exception.GetType().Name}: {args.Exception.Message} @ {top}");
         };
 
-        var dispatcher = new WpfDispatcher(Dispatcher);
-        _host = ShellHost.Create(dispatcher, Environment.GetEnvironmentVariable, out var problem);
-        if (_host is null)
+        // One Desktop window per profile. The runtime is a separate process with its own single-instance rule.
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(_dataDirectory).ToUpperInvariant())))[..16];
+        _uiLock = new Mutex(true, "Local\\JARVIS-desktop-ui-" + hash, out var first);
+        if (!first)
         {
-            MessageBox.Show(problem ?? "JARVIS could not start.", "JARVIS", MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
             return;
         }
 
-        var model = new MainViewModel(_host.Core, _host.Settings);
+        var launcherPath = ProcessRuntimeLauncher.Locate();
+        var launcher = launcherPath is null ? null : new ProcessRuntimeLauncher(launcherPath);
+        var (core, runtime) = RemoteShell.Create(new WpfDispatcher(Dispatcher), IpcProtocol.PipeName(_dataDirectory), launcher, line => WriteLog("desktop.log", line));
+        _runtime = runtime;
+        var model = new MainViewModel(core, new ShellSettingsStore(Path.Combine(_dataDirectory, "desktop-settings.json")), runtime, launcherPath);
         _window = new MainWindow(model, useTray: true);
-        var minimized = e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
-        if (!minimized)
+        if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
         {
             _window.Show();
         }
@@ -60,7 +64,23 @@ public partial class App : System.Windows.Application
         }
     }
 
-    /// <summary>Exits for real: stops the runtime (Telegram included), releases the single-instance lock and ends the process.</summary>
+    private void WriteLog(string file, string line)
+    {
+        try
+        {
+            var path = Path.Combine(_dataDirectory, file);
+            if (!File.Exists(path) || new FileInfo(path).Length < 64 * 1024)
+            {
+                File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss} {line}{Environment.NewLine}");
+            }
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            // Diagnostics are best effort.
+        }
+    }
+
+    /// <summary>Exits the Desktop only. The runtime (Telegram, memory, approvals) keeps running.</summary>
     public void RequestExit()
     {
         if (System.Threading.Interlocked.Exchange(ref _exiting, 1) == 1)
@@ -71,9 +91,9 @@ public partial class App : System.Windows.Application
         _window?.ExitApplication();
         try
         {
-            if (_host is not null)
+            if (_runtime is not null)
             {
-                Task.Run(async () => await _host.DisposeAsync()).Wait(TimeSpan.FromSeconds(5));
+                Task.Run(async () => await _runtime.DisposeAsync()).Wait(TimeSpan.FromSeconds(3));
             }
         }
         catch (AggregateException)
@@ -81,6 +101,42 @@ public partial class App : System.Windows.Application
             // Closing must never hang.
         }
 
+        try
+        {
+            _uiLock?.ReleaseMutex();
+        }
+        catch (ApplicationException)
+        {
+            // Released with the process.
+        }
+
         Shutdown();
     }
+
+    /// <summary>The owner's explicit "stop everything": asks the runtime to stop (Telegram included), then closes the Desktop.</summary>
+    public void StopJarvisCompletely()
+    {
+        var answer = MessageBox.Show(
+            "Stop JARVIS completely? Telegram and background commands will stop until JARVIS is started again.",
+            "JARVIS",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            _runtime?.StopRuntimeAsync().Wait(TimeSpan.FromSeconds(5));
+        }
+        catch (AggregateException)
+        {
+            // The runtime may already be gone.
+        }
+
+        RequestExit();
+    }
+
+    public void RestartRuntime() => _ = _runtime?.RestartRuntimeAsync();
 }

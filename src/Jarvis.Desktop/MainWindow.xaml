@@ -424,7 +424,8 @@
                     <CheckBox Content="Minimize to tray when closed" IsChecked="{Binding MinimizeToTray, Mode=TwoWay}" />
                     <CheckBox Content="Reduce motion" IsChecked="{Binding ReducedMotion, Mode=TwoWay}" />
                     <CheckBox Content="Show Telegram status" IsChecked="{Binding ShowTelegramStatus, Mode=TwoWay}" />
-                    <CheckBox Content="Start JARVIS with Windows" IsChecked="{Binding StartAtLogin, Mode=TwoWay}" />
+                    <CheckBox Content="Start the JARVIS runtime with Windows" IsChecked="{Binding StartRuntimeAtLogin, Mode=TwoWay}" />
+                    <CheckBox Content="Open this window when I sign in" IsChecked="{Binding StartAtLogin, Mode=TwoWay}" />
                     <TextBlock Text="Language" Style="{StaticResource Caption}" Margin="0,12,0,4" />
                     <ComboBox x:Name="LanguageBox" SelectionChanged="OnLanguageChanged">
                         <ComboBoxItem Content="Auto" Tag="auto" />

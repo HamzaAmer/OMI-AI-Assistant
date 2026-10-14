@@ -1,0 +1,378 @@
+using Jarvis.Brain;
+using Jarvis.Infrastructure.Apps;
+using Jarvis.Infrastructure.Capabilities;
+using Jarvis.Infrastructure.Computer;
+using Jarvis.Infrastructure.Llm;
+using Jarvis.Infrastructure.Memory;
+using Jarvis.Infrastructure.Runtime;
+using Jarvis.Infrastructure.SystemControl;
+using Jarvis.Infrastructure.Telegram;
+using Jarvis.Infrastructure.Windows;
+using Jarvis.Ipc;
+using Jarvis.Shell;
+
+namespace Jarvis.Runtime;
+
+/// <summary>A small bounded runtime log. It records lifecycle, never keys, tokens, memory text or conversation.</summary>
+public sealed class RuntimeLog(string path)
+{
+    private const long MaxBytes = 256 * 1024;
+    private readonly object _gate = new();
+
+    public void Write(string line)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                if (File.Exists(path) && new FileInfo(path).Length > MaxBytes)
+                {
+                    File.Move(path, path + ".1", overwrite: true);
+                }
+
+                File.AppendAllText(path, $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff} {line}{Environment.NewLine}");
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+            {
+                // Diagnostics are best effort.
+            }
+        }
+    }
+}
+
+/// <summary>Lets code that writes diagnostics to a TextWriter (the Telegram transport) write to the runtime log instead.</summary>
+internal sealed class RuntimeLogWriter(Action<string> write) : TextWriter
+{
+    public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+    public override void Write(char value)
+    {
+    }
+
+    public override void Write(string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            write(value.Trim());
+        }
+    }
+
+    public override void WriteLine(string? value) => Write(value);
+}
+
+/// <summary>Everything one runtime needs, assembled once. The Telegram transport is optional (not configured, or a test without one).</summary>
+public sealed class RuntimeBuild : IDisposable
+{
+    public required RuntimeParts Parts { get; init; }
+
+    public TelegramTransport? Telegram { get; init; }
+
+    public IDisposable? Resources { get; init; }
+
+    /// <summary>Receives provider-failover diagnostic lines once the IPC service exists.</summary>
+    public Action<string> ProviderSink { get; set; } = _ => { };
+
+    public void Dispose() => Resources?.Dispose();
+}
+
+/// <summary>Builds the production runtime: the same pieces the Telegram host used, in the one authoritative process.</summary>
+public static class RuntimeComposition
+{
+    public static RuntimeBuild Build(Func<string, string?> env, string dataDirectory, Action<string> log)
+    {
+        log("startup: configuration");
+        _ = Task.Run(ApplicationCatalog.Default.Refresh);
+        log("startup: database and memory");
+        var runtime = LocalRuntime.Create(dataDirectory);
+        var computer = runtime.Computer;
+        var statusProvider = new WindowsSystemStatusProvider();
+
+        TelegramApprovalGate? telegramGate = null;
+        TelegramBotApi? api = null;
+        PendingApprovalStore? store = null;
+        long owner = 0;
+        if (TelegramSettings.TryLoad(env, out var telegram, out _))
+        {
+            owner = telegram.OwnerUserId;
+            api = new TelegramBotApi(telegram.Token);
+            store = new PendingApprovalStore(new SqliteDatabase(runtime.DatabasePath));
+            telegramGate = new TelegramApprovalGate(api, store, owner, TimeProvider.System);
+            computer.Delivery = new OriginAwareDelivery(new TelegramOwnerDelivery(api, owner));
+        }
+
+        IApprovalAuthority authority;
+        IApprovalGate gate;
+        if (telegramGate is not null)
+        {
+            authority = new TelegramApprovalAuthority(telegramGate);
+            gate = telegramGate;
+        }
+        else
+        {
+            var local = new LocalApprovalGate();
+            authority = local;
+            gate = local;
+        }
+
+        log("startup: policy, capability runtime and tools");
+        var observed = new ObservedExecutor(runtime.Executor);
+        var registry = WindowsTools.CreateRegistry(statusProvider, observed, desktop: runtime.Desktop, computer: computer);
+        var scheduler = new CommandScheduler(6);
+
+        var holder = new RuntimeBuildHolder();
+        ILlmClient llm = new UnavailableLlm();
+        var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        if (LlmSettings.TryLoadChain(env, out var chain, out _))
+        {
+            log("startup: providers");
+            llm = new BoundedLlmClient(
+                LlmClientFactory.CreateChain(chain, settings => LlmClientFactory.Create(http, settings), line => holder.Sink(line)), 2);
+        }
+
+        var brain = new BrainService(llm, registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
+        brain.Timing += timing => log(timing.ToLine());
+        var memory = PersonalMemoryModule.Attach(registry, brain, runtime.DatabasePath);
+
+        TelegramTransport? transport = null;
+        if (api is not null && telegramGate is not null && store is not null)
+        {
+            transport = new TelegramTransport(api, owner, brain, telegramGate, store, registry, TimeProvider.System, new RuntimeLogWriter(log), scheduler, computer);
+            observed.Executed += transport.OnExecutedAsync;
+        }
+
+        var parts = new RuntimeParts
+        {
+            Brain = brain,
+            Scheduler = scheduler,
+            Authority = authority,
+            Memory = memory,
+            Status = new WindowsStatusSource(WindowsSystemBackend.Default),
+            Apps = new DesktopAppSource(runtime.Desktop),
+            Progress = computer.Progress,
+            RunQuickTool = (tool, json, ct) => RunLowRiskAsync(registry, tool, json, ct),
+        };
+        var result = new RuntimeBuild { Parts = parts, Telegram = transport, Resources = http };
+        holder.Target = result;
+        return result;
+    }
+
+    // The provider chain is built before the IPC service exists; its lines are routed through the build once it does.
+    private sealed class RuntimeBuildHolder
+    {
+        public RuntimeBuild? Target { get; set; }
+
+        public void Sink(string line) => Target?.ProviderSink(line);
+    }
+
+    /// <summary>A client's quick action is a low-risk tool only: it has no approval power, so anything else is refused here.</summary>
+    private static async Task<ToolResult> RunLowRiskAsync(ToolRegistry registry, string tool, string json, CancellationToken cancellationToken)
+    {
+        if (tool is not ("focus_window" or "minimize_window" or "maximize_window" or "restore_window" or "fs_open"))
+        {
+            return ToolResult.Error("That action is not available as a quick action.");
+        }
+
+        if (registry.Validate(new ToolCall("quick", tool, json)) is not ToolValidation.Valid valid)
+        {
+            return ToolResult.Error("That action is not valid.");
+        }
+
+        if (valid.Tool.SafetyOf(valid.Arguments) is not (ToolSafety.LowRiskAction or ToolSafety.ReadOnlySafe))
+        {
+            return ToolResult.Error("That action needs approval.");
+        }
+
+        if (valid.Tool.Precheck is not null && await valid.Tool.Precheck(valid.Arguments, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        return await valid.Tool.Execute(valid.Arguments, cancellationToken);
+    }
+}
+
+public sealed class RuntimeStartOptions
+{
+    public required string DataDirectory { get; init; }
+
+    public Func<string, string?> Environment { get; init; } = System.Environment.GetEnvironmentVariable;
+
+    /// <summary>Overrides the pipe name (tests use their own so they never touch a real runtime).</summary>
+    public string? PipeName { get; init; }
+
+    /// <summary>A prepared runtime (tests). When null the production composition is built from the environment.</summary>
+    public RuntimeBuild? Build { get; init; }
+}
+
+/// <summary>
+/// The always-on JARVIS runtime process. It holds the single-instance lock, owns Brain, scheduler, memory, approvals, providers and
+/// Telegram, and serves clients over a local pipe. It starts in a fixed order and reports Ready only after everything it was
+/// asked to start is up; it stops in the reverse order without killing running work blindly.
+/// </summary>
+public sealed class RuntimeHostApp : IAsyncDisposable
+{
+    private readonly RuntimeInstanceLock _lock;
+    private readonly RuntimeBuild _build;
+    private readonly RuntimeIpcService _service;
+    private readonly IpcServer _server;
+    private readonly CancellationTokenSource _cancel = new();
+    private readonly TaskCompletionSource _stopRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Action<string> _log;
+    private Task? _telegramLoop;
+    private int _stopped;
+
+    private RuntimeHostApp(RuntimeInstanceLock instance, RuntimeBuild build, RuntimeIpcService service, IpcServer server, Action<string> log)
+    {
+        _lock = instance;
+        _build = build;
+        _service = service;
+        _server = server;
+        _log = log;
+    }
+
+    public RuntimeIpcService Service => _service;
+
+    public string PipeName { get; private init; } = string.Empty;
+
+    /// <summary>Completes when someone asked the runtime to stop (a client's request, or <see cref="RequestStop"/>).</summary>
+    public Task StopRequested => _stopRequested.Task;
+
+    public void RequestStop() => _stopRequested.TrySetResult();
+
+    /// <summary>Starts the runtime, or returns null with a plain reason (another JARVIS runtime already runs for this profile).</summary>
+    public static RuntimeHostApp? Start(RuntimeStartOptions options, out string? problem)
+    {
+        Directory.CreateDirectory(options.DataDirectory);
+        var instance = RuntimeInstanceLock.TryAcquire(options.DataDirectory);
+        if (instance is null)
+        {
+            problem = "JARVIS is already running for this profile.";
+            return null;
+        }
+
+        var logFile = new RuntimeLog(Path.Combine(options.DataDirectory, "runtime.log"));
+        void log(string line) => logFile.Write(line);
+        log("startup: begin (protocol " + IpcProtocol.Version + ")");
+        try
+        {
+            var build = options.Build ?? RuntimeComposition.Build(options.Environment, options.DataDirectory, log);
+            var service = new RuntimeIpcService(build.Parts, log);
+            build.ProviderSink = service.NoteProviderLine;
+            var pipeName = options.PipeName ?? IpcProtocol.PipeName(options.DataDirectory);
+            var server = new IpcServer(pipeName, service.HandleConnectionAsync);
+            var app = new RuntimeHostApp(instance, build, service, server, log) { PipeName = pipeName };
+            service.ShutdownRequested += app.RequestStop;
+
+            if (build.Telegram is { } transport)
+            {
+                log("startup: telegram");
+                service.SetTelegram(TelegramStatus.Connecting);
+                transport.LinkChanged += state => service.SetTelegram(state switch
+                {
+                    TelegramLinkState.Connected => TelegramStatus.Connected,
+                    TelegramLinkState.Disconnected => TelegramStatus.Disconnected,
+                    _ => TelegramStatus.Connecting,
+                });
+                app._telegramLoop = Task.Run(() => app.SuperviseTelegramAsync(transport, service));
+            }
+            else
+            {
+                service.SetTelegram(TelegramStatus.NotConfigured);
+            }
+
+            server.Start();
+            log("startup: ready");
+            problem = null;
+            return app;
+        }
+        catch (Exception failure)
+        {
+            log("startup failed: " + failure.GetType().Name);
+            instance.Dispose();
+            problem = "JARVIS could not start (" + failure.GetType().Name + ").";
+            return null;
+        }
+    }
+
+    // The poll loop belongs to the runtime, not to any client. It already retries network errors itself; this only guards against the
+    // loop faulting outright: it is logged, shown as disconnected, and restarted a bounded number of times.
+    private async Task SuperviseTelegramAsync(Jarvis.Infrastructure.Telegram.TelegramTransport transport, RuntimeIpcService service)
+    {
+        const int maxRestarts = 5;
+        var restarts = new Queue<DateTimeOffset>();
+        while (!_cancel.IsCancellationRequested)
+        {
+            try
+            {
+                _log("telegram: polling loop starting");
+                await transport.RunAsync(_cancel.Token);
+                _log("telegram: polling loop ended" + (_cancel.IsCancellationRequested ? " (runtime stopping)" : " unexpectedly"));
+                return;
+            }
+            catch (OperationCanceledException) when (_cancel.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception failure)
+            {
+                _log("telegram: polling loop failed (" + failure.GetType().Name + ")");
+            }
+
+            service.SetTelegram(TelegramStatus.Disconnected);
+            var now = DateTimeOffset.UtcNow;
+            while (restarts.Count > 0 && now - restarts.Peek() > TimeSpan.FromMinutes(10))
+            {
+                restarts.Dequeue();
+            }
+
+            if (restarts.Count >= maxRestarts)
+            {
+                _log("telegram: restart limit reached; staying disconnected until the runtime restarts");
+                return;
+            }
+
+            restarts.Enqueue(now);
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 2 * restarts.Count)), _cancel.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Graceful stop: tell clients, stop accepting, stop Telegram, let running work be cancelled by the scheduler, release the lock.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _stopped, 1) == 1)
+        {
+            return;
+        }
+
+        _log("shutdown: begin");
+        _stopRequested.TrySetResult();
+        _service.AnnounceShutdown();
+        await _server.DisposeAsync();
+        await _cancel.CancelAsync();
+        try
+        {
+            await _build.Parts.Scheduler.StopAsync();
+            if (_telegramLoop is not null)
+            {
+                await _telegramLoop.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+        }
+        catch (Exception failure) when (failure is TimeoutException or OperationCanceledException)
+        {
+            // Closing never hangs on a polling request.
+        }
+
+        _service.Dispose();
+        _build.Dispose();
+        _cancel.Dispose();
+        _lock.Dispose();
+        _log("shutdown: done");
+    }
+}

@@ -108,13 +108,13 @@ public partial class MainWindow : Window
 
         if (_useTray && _model.MinimizeToTray)
         {
-            // The runtime keeps working in the tray and says so: closing the window is not quitting JARVIS.
+            // The runtime is a separate process: closing the window never stops JARVIS.
             e.Cancel = true;
             Hide();
             if (!_trayHintShown && _tray is not null)
             {
                 _trayHintShown = true;
-                _tray.ShowBalloonTip(2500, "JARVIS", "JARVIS is still running here. Use Exit in this menu to quit.", Forms.ToolTipIcon.Info);
+                _tray.ShowBalloonTip(2500, "JARVIS", "JARVIS keeps running in the background. Use the tray menu to exit the Desktop or stop JARVIS completely.", Forms.ToolTipIcon.Info);
             }
 
             return;
@@ -180,8 +180,15 @@ public partial class MainWindow : Window
         }
 
         var menu = new Forms.ContextMenuStrip();
+        var app = (App)System.Windows.Application.Current;
+        var status = new Forms.ToolStripMenuItem("Runtime: …") { Enabled = false };
         menu.Items.Add("Open JARVIS", null, (_, _) => Dispatcher.BeginInvoke(ShowFromTray));
-        menu.Items.Add("Exit", null, (_, _) => Dispatcher.BeginInvoke(() => ((App)System.Windows.Application.Current).RequestExit()));
+        menu.Items.Add(status);
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Restart runtime", null, (_, _) => Dispatcher.BeginInvoke(app.RestartRuntime));
+        menu.Items.Add("Exit Desktop (JARVIS keeps running)", null, (_, _) => Dispatcher.BeginInvoke(app.RequestExit));
+        menu.Items.Add("Stop JARVIS completely…", null, (_, _) => Dispatcher.BeginInvoke(app.StopJarvisCompletely));
+        menu.Opening += (_, _) => status.Text = _model.RuntimeSummary;
         _tray = new Forms.NotifyIcon
         {
             Icon = System.Drawing.Icon.FromHandle(bitmap.GetHicon()),
