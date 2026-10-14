@@ -116,7 +116,7 @@ public static class RuntimeComposition
 
         log("startup: policy, capability runtime and tools");
         var observed = new ObservedExecutor(runtime.Executor);
-        var registry = WindowsTools.CreateRegistry(statusProvider, observed, desktop: runtime.Desktop, computer: computer);
+        var registry = WindowsTools.CreateRegistry(statusProvider, observed, desktop: runtime.Desktop, computer: computer, control: runtime.Control);
         var scheduler = new CommandScheduler(6);
 
         var holder = new RuntimeBuildHolder();

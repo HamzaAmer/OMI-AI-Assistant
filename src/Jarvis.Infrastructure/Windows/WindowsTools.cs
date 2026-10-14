@@ -3,6 +3,7 @@ using Jarvis.Brain;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Computer;
+using Jarvis.Infrastructure.Control;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Runtime;
@@ -59,7 +60,8 @@ public static class WindowsTools
         IApplicationCatalog? applications = null,
         DesktopControl? desktop = null,
         ISystemBackend? system = null,
-        ComputerControl? computer = null)
+        ComputerControl? computer = null,
+        ControlSuite? control = null)
     {
         ArgumentNullException.ThrowIfNull(systemStatus);
         ArgumentNullException.ThrowIfNull(reversibleActions);
@@ -222,6 +224,7 @@ public static class WindowsTools
             .. DesktopTools.Create(desk, classifier, catalog, reversibleActions),
             .. SystemTools.Create(system ?? WindowsSystemBackend.Default, reversibleActions),
             .. ComputerTools.Create(computer ?? ComputerControl.Default, reversibleActions, catalog, desk),
+            .. (control is null ? [] : ControlTools.Create(control, reversibleActions)),
         ]);
 
         // Per-command targets: the desktop keeps each command's current application and window separately.

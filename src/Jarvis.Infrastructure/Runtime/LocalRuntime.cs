@@ -36,6 +36,8 @@ public sealed class LocalRuntime
 
     public required Computer.ComputerControl Computer { get; init; }
 
+    public required Control.ControlSuite Control { get; init; }
+
     public required string DatabasePath { get; init; }
 
     public required string AuditPath { get; init; }
@@ -48,7 +50,7 @@ public sealed class LocalRuntime
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JARVIS");
 
     public static LocalRuntime Create(string dataDirectory, IProcessOperations? processes = null, int? ownProcessId = null, IApplicationCatalog? applications = null, DesktopControl? desktop = null,
-        SystemControl.ISystemBackend? system = null, Computer.ComputerControl? computer = null)
+        SystemControl.ISystemBackend? system = null, Computer.ComputerControl? computer = null, Control.ControlSuite? control = null)
     {
         var catalog = applications ?? ApplicationCatalog.Default;
         var desk = desktop ?? DesktopControl.Default;
@@ -57,6 +59,7 @@ public sealed class LocalRuntime
         // The computer module defaults to the machine's real folders with this runtime's data directory kept private.
         computer ??= Jarvis.Infrastructure.Computer.ComputerControl.ForDataDirectory(dataDirectory);
         Directory.CreateDirectory(dataDirectory);
+        control ??= Jarvis.Infrastructure.Control.ControlBackends.CreateDefault(computer, desk, dataDirectory);
         var databasePath = Path.Combine(dataDirectory, "jarvis.db");
         var auditPath = Path.Combine(dataDirectory, "audit.jsonl");
         var eventsPath = Path.Combine(dataDirectory, "events.jsonl");
@@ -74,20 +77,21 @@ public sealed class LocalRuntime
         var tasks = new TaskLifecycleService(
             store, clock, ids, new LocalReadinessPort(ledger), new SqliteRequirementQuery(store), new LocalExecutorAssignment(), events, environment);
         var operations = new OperationWorkflowService(store, store, clock, ids, events, environment);
-        var runtime = new LocalCapabilityRuntime(processes ?? new SystemProcessOperations(), journal, ledger, ownProcessId ?? Environment.ProcessId, catalog, desk, system, computer);
+        var runtime = new LocalCapabilityRuntime(processes ?? new SystemProcessOperations(), journal, ledger, ownProcessId ?? Environment.ProcessId, catalog, desk, system, computer, control);
         var execution = new ProtectedCapabilityExecutionService(
-            store, store, store, invocations, new JsonlAuditLog(auditPath), new LocalOwnerPolicy(ledger, catalog, desk, computer), runtime, clock, ids, events, environment);
+            store, store, store, invocations, new JsonlAuditLog(auditPath), new LocalOwnerPolicy(ledger, catalog, desk, computer, control), runtime, clock, ids, events, environment);
 
         return new LocalRuntime
         {
             Executor = new ProtectedActionService(
-                tasks, operations, execution, new TaskClosureService(store, store, new JournalAttemptResultPort(journal), clock, ids, events, environment), ledger, invocations, ids, catalog, desk, system, computer),
+                tasks, operations, execution, new TaskClosureService(store, store, new JournalAttemptResultPort(journal), clock, ids, events, environment), ledger, invocations, ids, catalog, desk, system, computer, control),
             Store = store,
             Journal = journal,
             Ledger = ledger,
             Catalog = catalog,
             Desktop = desk,
             Computer = computer,
+            Control = control,
             ResultPort = new JournalAttemptResultPort(journal),
             DatabasePath = databasePath,
             AuditPath = auditPath,

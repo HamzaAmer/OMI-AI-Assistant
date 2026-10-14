@@ -785,6 +785,7 @@ public class TokenBudgetTests
         }
 
         Assert.True(prompt < 3_000, $"system prompt is {prompt} characters");
-        Assert.True(tools < 13_500, $"tool definitions are {tools} characters");
+        // Control Expansion v1 added 19 tools (about 2.6 k characters, kept as short as they can be): 13.5 k became 15.6 k.
+        Assert.True(tools < 15_600, $"tool definitions are {tools} characters");
     }
 }

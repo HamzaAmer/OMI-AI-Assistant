@@ -120,9 +120,10 @@ public sealed class OwnerApprovalLedger
 /// Everything else is denied. No wildcard authority, no model input.
 /// </summary>
 public sealed class LocalOwnerPolicy(
-    OwnerApprovalLedger ledger, IApplicationCatalog catalog, DesktopControl? desktop = null, Computer.ComputerControl? computer = null) : ICapabilityPolicyDecisionPort
+    OwnerApprovalLedger ledger, IApplicationCatalog catalog, DesktopControl? desktop = null, Computer.ComputerControl? computer = null,
+    Control.ControlSuite? control = null) : ICapabilityPolicyDecisionPort
 {
-    private readonly ActionClassifier _classifier = new(catalog, desktop ?? DesktopControl.Default, computer);
+    private readonly ActionClassifier _classifier = new(catalog, desktop ?? DesktopControl.Default, computer, control);
 
     public Task<CapabilityPolicyDecision> DecideAsync(CapabilityPolicyRequest request, CancellationToken cancellationToken = default)
     {

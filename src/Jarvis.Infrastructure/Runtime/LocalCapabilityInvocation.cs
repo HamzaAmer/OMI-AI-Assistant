@@ -3,6 +3,7 @@ using Jarvis.Application.Ports;
 using Jarvis.Brain;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Computer;
+using Jarvis.Infrastructure.Control;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Windows;
@@ -49,6 +50,9 @@ public enum LocalCapabilityKind
 
     /// <summary>One typed filesystem, archive, Recycle Bin, screenshot or file-delivery action with concrete resolved paths. Its class is decided from the action.</summary>
     ComputerControl,
+
+    /// <summary>One typed browser, software, media, audio, display, network, download or input action (Control Expansion). Its class is decided from the action and its live target.</summary>
+    ControlExpansion,
 }
 
 public static class LocalCapabilityKindExtensions
@@ -65,7 +69,7 @@ public static class LocalCapabilityKindExtensions
     /// <summary>Kinds whose class depends on the exact control.</summary>
     public static bool IsContextClassified(this LocalCapabilityKind kind) =>
         kind is LocalCapabilityKind.InvokeUiElement or LocalCapabilityKind.SetUiText or LocalCapabilityKind.ScrollUi or LocalCapabilityKind.SetUiRange
-            or LocalCapabilityKind.SystemControl or LocalCapabilityKind.ComputerControl;
+            or LocalCapabilityKind.SystemControl or LocalCapabilityKind.ComputerControl or LocalCapabilityKind.ControlExpansion;
 
     /// <summary>Whether the fixed class of this kind is low-risk (false for owner-only and for context-classified kinds).</summary>
     public static bool IsLowRisk(this LocalCapabilityKind kind) => kind.IsAlwaysLowRisk();
@@ -103,6 +107,7 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
     /// <summary>What the audit trail records as the target. Typed text is reduced to its length.</summary>
     public string AuditTarget => Kind == LocalCapabilityKind.ComputerControl ? ComputerAction.TryParse(Name)?.AuditText ?? "computer action"
         : Kind == LocalCapabilityKind.SystemControl ? SystemAction.TryParse(Name)?.AuditText ?? "system action"
+        : Kind == LocalCapabilityKind.ControlExpansion ? ControlAction.TryParse(Name)?.AuditText ?? "control action"
         : Kind == LocalCapabilityKind.SetUiText ? $"{ElementPart} (text of {TextPart.Length} characters)"
         : HasPayload ? $"{ElementPart} ({TextPart})" : Name;
 
@@ -171,6 +176,10 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
                 return ComputerAction.TryParse(name) is { } computerAction
                     ? new LocalCapabilityInvocation(kind, computerAction.Canonical) { DisplayName = displayName ?? computerAction.Describe }
                     : null;
+            case LocalCapabilityKind.ControlExpansion:
+                return ControlAction.TryParse(name) is { } control
+                    ? new LocalCapabilityInvocation(kind, control.Canonical) { DisplayName = displayName ?? control.Describe }
+                    : null;
             default:
                 return null;
         }
@@ -178,8 +187,16 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
 
     /// <summary>Maps a Brain tool call to its capability invocation, or null if the tool is not a protected capability or its target does not resolve.</summary>
     public static LocalCapabilityInvocation? FromTool(
-        string toolName, ToolArguments arguments, IApplicationCatalog catalog, DesktopControl? desktop = null, ComputerControl? computer = null)
+        string toolName, ToolArguments arguments, IApplicationCatalog catalog, DesktopControl? desktop = null, ComputerControl? computer = null,
+        ControlSuite? control = null)
     {
+        if (control is not null && ControlTools.IsControlTool(toolName))
+        {
+            return ControlTools.ActionFor(toolName, arguments, control) is { } expanded
+                ? From(LocalCapabilityKind.ControlExpansion, expanded.Canonical, catalog, expanded.Describe)
+                : null;
+        }
+
         if (ComputerControl.IsComputerTool(toolName))
         {
             // The model supplied names and intent only; the computer module resolves them to concrete, validated paths and item states.
@@ -282,11 +299,11 @@ public sealed partial class LocalCapabilityInvocation : CapabilityInvocationRefe
 
     public bool Equals(LocalCapabilityInvocation? other) =>
         other is not null && Kind == other.Kind
-        && string.Equals(Name, other.Name, HasPayload || Kind is LocalCapabilityKind.SystemControl or LocalCapabilityKind.ComputerControl ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+        && string.Equals(Name, other.Name, HasPayload || Kind is LocalCapabilityKind.SystemControl or LocalCapabilityKind.ComputerControl or LocalCapabilityKind.ControlExpansion ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     public override bool Equals(object? obj) => Equals(obj as LocalCapabilityInvocation);
 
-    public override int GetHashCode() => HashCode.Combine(Kind, HasPayload || Kind is LocalCapabilityKind.SystemControl or LocalCapabilityKind.ComputerControl ? Name : Name.ToLowerInvariant());
+    public override int GetHashCode() => HashCode.Combine(Kind, HasPayload || Kind is LocalCapabilityKind.SystemControl or LocalCapabilityKind.ComputerControl or LocalCapabilityKind.ControlExpansion ? Name : Name.ToLowerInvariant());
 
     [GeneratedRegex("^win-[0-9a-f]{8}$")]
     private static partial Regex WindowIdPattern();

@@ -163,6 +163,24 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             return null;
         }
 
+        // Opening a web address is decided on the original text (an address must not be folded), before the application-name rules.
+        if (LocalControlIntents.TryBrowser(utterance) is { } browser)
+        {
+            return browser;
+        }
+
+        // "اكتب 7*6 في Calculator واضغط Enter": one approved input action for one window, parsed from the unfolded text.
+        if (LocalControlIntents.TryInput(utterance) is { } input)
+        {
+            return input;
+        }
+
+        // Read-only software questions (winget search, installed, upgradable, info), likewise on the unfolded text.
+        if (LocalControlIntents.TrySoftware(utterance) is { } software)
+        {
+            return software;
+        }
+
         var text = Normalize(utterance);
         if (text.Length == 0)
         {
@@ -170,6 +188,13 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
         }
 
         var arabic = utterance.Any(c => c is >= '؀' and <= 'ۿ');
+        // The Control Expansion reads and media keys come first: their own anchored patterns are exact, and they must not be taken for
+        // "show me <application>" (focus a window) by the broader application rules below.
+        if (LocalControlIntents.TryMatch(text, arabic) is { } control)
+        {
+            return control;
+        }
+
         foreach (var (pattern, build) in _rules)
         {
             var match = pattern.Match(text);

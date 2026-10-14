@@ -264,13 +264,15 @@ public class UiInspectionTests
     public void There_is_no_generic_keyboard_mouse_or_coordinate_tool_and_no_handle_or_pid_parameter()
     {
         using var h = new Harness(desktop: new DesktopRig().Desktop);
-        var names = h.Registry.Tools.Select(t => t.Name).ToArray();
+        // The one sanctioned exception is the owner-approved Control Expansion fallback (input_fallback): bound to one window id that
+        // must be in front, bounds-checked, approval-gated and blocked on system surfaces. Everything else stays as strict as before.
+        var names = h.Registry.Tools.Where(t => t.Name != "input_fallback").Select(t => t.Name).ToArray();
         foreach (var forbidden in new[] { "click_at", "press_key", "type_anywhere", "send_keys", "mouse", "move_cursor" })
         {
             Assert.DoesNotContain(names, n => n.Contains(forbidden, StringComparison.OrdinalIgnoreCase));
         }
 
-        var parameters = h.Registry.Tools.SelectMany(t => t.Parameters).Select(p => p.Name).ToArray();
+        var parameters = h.Registry.Tools.Where(t => t.Name != "input_fallback").SelectMany(t => t.Parameters).Select(p => p.Name).ToArray();
         foreach (var forbidden in new[] { "x", "y", "hwnd", "handle", "pid", "key", "keys", "coordinates", "command", "automation_id" })
         {
             Assert.DoesNotContain(forbidden, parameters);

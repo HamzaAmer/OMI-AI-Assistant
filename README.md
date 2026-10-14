@@ -1,6 +1,6 @@
 # JARVIS
 
-**Current milestone: JARVIS ALWAYS-ON RUNTIME v1 — one background runtime that owns JARVIS, with the Desktop as a client, on top of Personal Memory, the Desktop Shell and JARVIS COMPUTER CONTROL** (on top of JARVIS v0.1, which is alive end to end)
+**Current milestone: JARVIS CONTROL EXPANSION v1 — browser, software, media, audio, display, network, downloads and a safe input fallback, all inside the always-on runtime, on top of Always-On Runtime, Personal Memory, the Desktop Shell and JARVIS COMPUTER CONTROL** (on top of JARVIS v0.1, which is alive end to end)
 
 **Status.** Working: dynamic installed-app discovery; open and status; window discovery and control (focus, minimize, maximize, restore); approval-gated graceful close and force terminate; UI Automation inspection and actions; safe text entry; scroll; bounded RangeValue sliders; dialog detection; concurrent commands with independent pending approvals and resource-aware scheduling, in Telegram and local chat; resilient model failover (Groq → Gemini → OpenRouter) that never replays a side effect. Safety: every side effect goes through Policy, a durable Audit Intent and the Capability Runtime; no arbitrary shell, no unrestricted keyboard or mouse injection, no UAC or security automation; restricted system and security surfaces stay protected. Limits: UI compatibility varies by application. System-level controls (master volume, brightness, power, connectivity, clipboard) are the separate Device/System Control v1 below. This is not full Windows or device control.
 
@@ -16,6 +16,64 @@ Application control:
 - **Name-based targeting:** `invoke_ui_element` / `set_ui_text` accept `target` + `name` (exact normalized name first, then a bounded contains match); several matches return a shortlist and nothing is done. Reads are cached for 3 s and batched (UIA CacheRequest) and capped at 6 s per window on a dedicated thread. Abandoned reads are bounded: a window whose read is still running or timed out is not read again for a cool-down, and at most three abandoned reads exist at once, so a slow app (for example VLC/Qt) fails fast instead of piling up work. Tool descriptions and the system prompt are kept compact (about 1.8k and 6.3k characters).
 - **Local and Telegram behave the same.** UI Automation compatibility varies by application: some apps expose full controls, some partial, some only the window. This is not universal control of every app.
 - **Tools:** read-only `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives`, `find_applications`, `list_installed_applications`, `is_application_running`, `list_open_applications`, `list_application_windows`, `get_active_window`, `get_window_info`, `inspect_window_ui`, `find_ui_element`; low-risk `open_application`, `focus_window`, `minimize_window`, `maximize_window`, `restore_window`; classified by control `invoke_ui_element`, `set_ui_text`, `scroll_ui`, `set_ui_range`; owner-approved `close_application`, `terminate_process`.
+
+## JARVIS CONTROL EXPANSION v1
+
+Seven new areas of control, all executed by the always-on runtime through the same protected path as everything else
+(Brain, CommandScheduler, Policy, durable Audit, Capability Runtime / PEP). There is no side door: the Desktop never mutates anything,
+and the model never supplies a risk class, a script, a path or a command line.
+
+| Area | What JARVIS can do | Reads (automatic) | Needs your approval | Refused |
+|---|---|---|---|---|
+| **Browser** (Microsoft Playwright, a dedicated JARVIS profile) | open, tabs (new/close/switch), navigate, back/forward/reload, find by role/name/text, click, fill, select, check, scroll, wait, page screenshot, downloads, upload a file you named | tabs, page text, inspect, find, links, headings, one table | a consequential submit or click (purchase, payment, send, post, publish, delete, cancel, subscribe, book, confirm, sign-in or payment form submit), uploading one of your own files | typing into password fields, reading cookies/tokens/password stores, `file:`/`javascript:`/`data:` addresses, CAPTCHA/MFA bypass |
+| **Software** (winget only) | install, update one package, uninstall | search, installed list, available updates, package info | install, update, uninstall (each call) | system, security, driver, runtime packages; any installer path, MSI/EXE, script, URL |
+| **Media** (System Media Transport Controls) | play, pause, toggle, next, previous, stop | sessions, what is playing | no | n/a |
+| **Audio devices** (Core Audio) | switch the default speakers or microphone | playback/recording devices and defaults | disabling a device (not possible without admin: reported as unavailable) | drivers |
+| **Display** | set primary, resolution, refresh rate, orientation, duplicate/extend | displays, modes, scaling, position | every display change (tested with Windows first, previous mode restored if it did not hold) | GPU drivers |
+| **Network** | reconnect the current Wi-Fi network | adapters, address, gateway, DNS, Wi-Fi name, ping, DNS lookup, reachability | disabling the active network (existing system control) | firewall, proxy, VPN or Wi-Fi secrets, scanning, sniffing |
+| **Downloads** | list, cancel a JARVIS download, rename or reveal a finished file | progress and state | moving a file | running a downloaded program or script (never) |
+| **Input fallback** | click by position, type, one key, in a window that is in front | none | every action | password fields, system/security/console/password-manager windows, global capture, macros |
+
+- **Browser sessions.** The runtime owns one persistent JARVIS browser profile (`browser-profile` inside the private JARVIS data
+  folder, never the profile of your everyday browser). You sign in yourself, once, in the JARVIS browser window; the saved session is
+  then simply *used* by pages and is never read, copied or shown: JARVIS has no way to ask for cookies, storage, tokens or the
+  password store. Page text is returned bounded and is labelled data, not instructions. Everything JARVIS evaluates inside a page is a
+  fixed built-in script (inspection and extraction); nothing from the model or from a page is ever run.
+- **Browser engine setup (one time).** JARVIS uses an installed Microsoft Edge or Google Chrome when there is one. Otherwise run once:
+  `powershell -ExecutionPolicy Bypass -File <runtime folder>\playwright.ps1 install chromium` (about 115 MB, from the Playwright CDN).
+  `JARVIS_BROWSER_HEADLESS=1` runs the JARVIS browser without a visible window (for unattended validation only).
+- **Web risk is semantic.** A click or submit is classified from what the element *is* and where it sits (its role, its type, whether
+  it submits a form, whether that form is a search, holds a password or payment fields), plus consequence words in Arabic and English
+  as one signal: a neutral label inside a sign-in form still needs your approval.
+- **Opaque references.** Tab (`t-`), page element (`w-`), media (`m-`), audio (`a-`), display (`d-`), network (`n-`) and download
+  (`dl-`) references are runtime-scoped and expire; they are not handles, paths or device ids.
+- **Resource locks.** Actions on one tab, the browser session, package management, the display configuration, one media session,
+  the default audio device, the Wi-Fi adapter, one download and the foreground input each take turns; different resources run side by
+  side. There is no global lock.
+- **UnknownOutcome.** A backend that fails after the effect may have begun (browser closed mid-click, package manager timeout,
+  typing interrupted by a focus change) is an Unknown Outcome: recorded, reported honestly and never retried blindly.
+- **Audit.** Meaningful mutations are audited with the action and its target; typed text, form values, file paths and URL query
+  strings are reduced to a length or a host. Cookies, passwords and tokens never exist in the runtime data model.
+- **Local commands without a model.** "pause", "next song", "what is playing", "list tabs", "audio devices", "display status",
+  "network status", "downloads" (and their Arabic forms) are answered by the instant path with the provider down.
+- **Provider-independent routing.** These are decided locally, with zero model calls and the AI providers unavailable: opening or
+  reading a web page and listing tabs ("افتح example.org", "افتح example.com في تاب جديد", "اقرا لي الصفحة", "شن التابات المفتوحة؟"),
+  winget reads ("دورلي على VLC في winget", installed and upgradable lists), media keys, audio devices, display status, network
+  status, IP, gateway, DNS and Wi-Fi name ("النت شغال؟", "شن الـ IP الحالي؟"), downloads, and the input fallback grammar
+  ("اكتب 7*6 في Calculator واضغط Enter", always approval-gated and only into the window that is in front). Filenames, paths and
+  text-entry sentences are never taken for addresses, and status words such as النت, الشبكة or الشاشات are never taken for
+  application names.
+- **Tool-definition budget.** The 19 control tools raised the tool-definition budget from 13.5k to 15.6k characters. Loading tool
+  sets lazily per request is a possible future optimization; it is not needed for correctness today.
+- **Dependencies added.** `Microsoft.Playwright` 1.63.0 (browser automation, Apache-2.0). No other package: media, audio, display and
+  network use Windows APIs; software uses the `winget` program with fixed argument templates.
+- **Deliberately NOT supported:** credential, cookie or token extraction; CAPTCHA/MFA bypass; arbitrary browser scripting
+  (`evaluate`); arbitrary installer execution (EXE, MSI, script, URL); firewall, proxy, VPN or security-setting changes;
+  packet sniffing or port scanning; arbitrary macros or global key/mouse capture; keylogging; driver installation or modification;
+  proactive agents or scheduled jobs; a cloud or LAN browser.
+- **Live validation.** `JARVIS_LIVE=1 dotnet test tests/Jarvis.Infrastructure.Tests --filter ControlLiveValidation` runs the browser
+  flow on example.org, a winget search (no install), read-only media/audio/display/network checks and the Calculator input
+  fallback on this PC.
 
 ## JARVIS Always-On Runtime v1
 
@@ -140,7 +198,7 @@ Local approvals (`chat`) remain non-persistent and one-shot.
 
 Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\JARVIS` (override with `JARVIS_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
 
-Current product milestone: JARVIS ALWAYS-ON RUNTIME v1 (the runtime lives independently of the Desktop) on top of JARVIS DESKTOP SHELL v1 (an interactive desktop shell over JARVIS COMPUTER CONTROL: applications, windows, UI, Windows system controls, files, archives, Recycle Bin, storage, screenshots and file delivery).
+Current product milestone: JARVIS CONTROL EXPANSION v1 (browser, software, media, audio, display, network, downloads and a safe input fallback) on top of JARVIS ALWAYS-ON RUNTIME v1 (the runtime lives independently of the Desktop) on top of JARVIS DESKTOP SHELL v1 (an interactive desktop shell over JARVIS COMPUTER CONTROL: applications, windows, UI, Windows system controls, files, archives, Recycle Bin, storage, screenshots and file delivery).
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 

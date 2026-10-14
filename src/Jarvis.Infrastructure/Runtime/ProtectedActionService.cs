@@ -8,6 +8,7 @@ using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Capabilities;
 using Jarvis.Infrastructure.Computer;
+using Jarvis.Infrastructure.Control;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Platform;
@@ -35,12 +36,13 @@ public sealed class ProtectedActionService(
     IApplicationCatalog catalog,
     DesktopControl? desktopControl = null,
     ISystemBackend? systemBackend = null,
-    ComputerControl? computerControl = null) : IReversibleActionExecutor
+    ComputerControl? computerControl = null,
+    ControlSuite? controlSuite = null) : IReversibleActionExecutor
 {
     private readonly ISystemBackend _system = systemBackend ?? WindowsSystemBackend.Default;
     private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
     private readonly ComputerControl _computer = computerControl ?? ComputerControl.Default;
-    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default, computerControl);
+    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default, computerControl, controlSuite);
 
     private static readonly ActorIdentity Actor = ActorIdentity.ForAgent(AgentId.Create("jarvis"));
     private static readonly PrincipalId Owner = PrincipalId.Create("owner-local");
@@ -49,8 +51,13 @@ public sealed class ProtectedActionService(
     {
         ArgumentNullException.ThrowIfNull(approvedArguments);
 
-        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments, catalog, _desktop, _computer) is not { } invocation)
+        if (LocalCapabilityInvocation.FromTool(toolName, approvedArguments, catalog, _desktop, _computer, controlSuite) is not { } invocation)
         {
+            if (controlSuite is not null && ControlTools.IsControlTool(toolName) && ControlTools.Refusal(toolName, approvedArguments, controlSuite) is { } why)
+            {
+                return ToolResult.Error("Not executed: " + why);
+            }
+
             return DesktopTools.TargetRefusal(toolName, approvedArguments, catalog, _desktop)
                    ?? ToolResult.Error("Not executed: this is not a supported protected action.");
         }
@@ -83,9 +90,13 @@ public sealed class ProtectedActionService(
         // Commands may run at the same time, but two mutations of the same application take turns. Reads and other applications are not held up.
         // Computer actions take turns per path: overlapping paths wait for each other, independent ones run side by side.
         // The owner's approval (if any) was already given before this point, so waiting for the owner never holds this lock.
+        // Control Expansion resources (a tab, the browser session, package management, a display configuration, the media session, the
+        // default audio device, the Wi-Fi adapter, one download, the foreground) each have their own lock, so none serializes the others.
         using var turn = invocation.Kind == LocalCapabilityKind.ComputerControl && ComputerAction.TryParse(invocation.Name) is { } computerAction
             ? await _computer.Locks.AcquireAsync(computerAction.ResourceKeys, cancellationToken)
-            : await _desktop.Locks.AcquireAsync(ResourceKeyOf(invocation), cancellationToken);
+            : invocation.Kind == LocalCapabilityKind.ControlExpansion && ControlAction.TryParse(invocation.Name) is { } expandedAction && controlSuite is not null
+                ? await controlSuite.Locks.AcquireAsync(expandedAction.ResourceKey, cancellationToken)
+                : await _desktop.Locks.AcquireAsync(ResourceKeyOf(invocation), cancellationToken);
 
         // For an application start: which processes already had windows, so a new one can be recognized as the one just started.
         HashSet<int>? windowOwnersBefore = invocation.Kind == LocalCapabilityKind.OpenInstalledApplication ? [.. _desktop.Windows().Select(w => w.Pid)] : null;
@@ -288,6 +299,20 @@ public sealed class ProtectedActionService(
                     + (partial ? " (partial result)" : string.Empty));
             }
         }
+        if (invocation.Kind == LocalCapabilityKind.ControlExpansion && ControlAction.TryParse(invocation.Name) is { } expanded)
+        {
+            var detail = operationId is null ? null : controlSuite?.Results.Take(operationId);
+            if (execution.IsSuccess)
+            {
+                return ToolResult.Ok(new { status = "success", action = expanded.Describe.TrimEnd('?'), detail = detail?.Message, data = detail?.Data, recorded = completion, task, audit });
+            }
+
+            if (!execution.IsUnknownOutcome)
+            {
+                return ToolResult.Error(detail?.Message ?? "That could not be done. Nothing was changed.");
+            }
+        }
+
         if (invocation.Kind == LocalCapabilityKind.SystemControl && SystemAction.TryParse(invocation.Name) is { } system)
         {
             if (execution.IsSuccess)

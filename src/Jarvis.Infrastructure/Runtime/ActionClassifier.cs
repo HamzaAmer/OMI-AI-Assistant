@@ -1,5 +1,6 @@
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Computer;
+using Jarvis.Infrastructure.Control;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 
@@ -12,7 +13,7 @@ public sealed record ActionDecision(ActionClass Class, string Reason);
 /// It looks at the live catalog and desktop, not at anything the model said, and it is asked again at every stage (the tool, the
 /// bridge, Policy and the runtime) so a window or control that changed since the request can only make the answer stricter or deny it.
 /// </summary>
-public sealed class ActionClassifier(IApplicationCatalog catalog, DesktopControl desktop, ComputerControl? computer = null)
+public sealed class ActionClassifier(IApplicationCatalog catalog, DesktopControl desktop, ComputerControl? computer = null, ControlSuite? control = null)
 {
     public ActionDecision Classify(LocalCapabilityInvocation invocation)
     {
@@ -87,6 +88,23 @@ public sealed class ActionClassifier(IApplicationCatalog catalog, DesktopControl
                     return action.Risk == ComputerRisk.LowRisk
                         ? new ActionDecision(ActionClass.LowRisk, "A routine action on the owner's own files.")
                         : new ActionDecision(ActionClass.ApprovalRequired, "This changes or deletes files, so it needs your approval.");
+                }
+
+            case LocalCapabilityKind.ControlExpansion:
+                {
+                    // A closed set of typed actions classified from the action and its live target (a page element, a package, a window).
+                    if (ControlAction.TryParse(invocation.Name) is not { } expanded || control is null)
+                    {
+                        return new ActionDecision(ActionClass.Deny, "That is not a supported control action.");
+                    }
+
+                    var decision = control.Classify(expanded);
+                    return decision.Risk switch
+                    {
+                        ControlRisk.LowRisk => new ActionDecision(ActionClass.LowRisk, decision.Reason),
+                        ControlRisk.ApprovalRequired => new ActionDecision(ActionClass.ApprovalRequired, decision.Reason),
+                        _ => new ActionDecision(ActionClass.Deny, decision.Reason),
+                    };
                 }
 
             default:

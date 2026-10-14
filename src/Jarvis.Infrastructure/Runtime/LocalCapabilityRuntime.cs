@@ -4,6 +4,7 @@ using Jarvis.Core.Failure;
 using Jarvis.Core.Identity;
 using Jarvis.Infrastructure.Apps;
 using Jarvis.Infrastructure.Computer;
+using Jarvis.Infrastructure.Control;
 using Jarvis.Infrastructure.Desktop;
 using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Windows;
@@ -28,12 +29,13 @@ public sealed class LocalCapabilityRuntime(
     IApplicationCatalog catalog,
     DesktopControl? desktopControl = null,
     ISystemBackend? systemBackend = null,
-    ComputerControl? computerControl = null) : ICapabilityRuntimePort
+    ComputerControl? computerControl = null,
+    ControlSuite? controlSuite = null) : ICapabilityRuntimePort
 {
     private readonly ISystemBackend _system = systemBackend ?? WindowsSystemBackend.Default;
     private readonly DesktopControl _desktop = desktopControl ?? DesktopControl.Default;
     private readonly ComputerControl _computer = computerControl ?? ComputerControl.Default;
-    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default, computerControl);
+    private readonly ActionClassifier _classifier = new(catalog, desktopControl ?? DesktopControl.Default, computerControl, controlSuite);
 
     public Task<CapabilityExecutionResult> ExecuteAsync(CapabilityExecutionRequest request, CancellationToken cancellationToken = default)
     {
@@ -115,9 +117,49 @@ public sealed class LocalCapabilityRuntime(
                 return ComputerAction.TryParse(invocation.Name) is { } computerAction
                     ? (RunComputer(computerAction, request.OperationId.Value, cancellationToken), evidence)
                     : (Refused(), evidence);
+            case LocalCapabilityKind.ControlExpansion:
+                return ControlAction.TryParse(invocation.Name) is { } expanded && controlSuite is not null
+                    ? (RunControl(expanded, request.OperationId.Value, cancellationToken), evidence)
+                    : (Refused(), evidence);
             default:
                 return (Refused(), evidence);
         }
+    }
+
+    /// <summary>
+    /// Runs one typed control action through its backend and maps exactly what happened. An unexpected failure after the effect may have
+    /// begun is an Unknown Outcome (recorded, never retried blindly), not a plain failure. The detail goes back by operation id.
+    /// </summary>
+    private ExecutionResult RunControl(ControlAction action, string operationId, CancellationToken cancellationToken)
+    {
+        var backend = controlSuite!.Backend(action.Domain);
+        if (backend is null)
+        {
+            controlSuite.Results.Put(operationId, ControlResult.Fail("هذه الميزة غير متاحة على هذا الجهاز."));
+            return ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("no-effect"));
+        }
+
+        ControlResult result;
+        try
+        {
+            // The backends are asynchronous; the runtime port is not. Run them on the pool so no caller context can be blocked.
+            result = Task.Run(() => backend.ExecuteAsync(action, cancellationToken), CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            controlSuite.Results.Put(operationId, ControlResult.Maybe("قد تكون العملية نُفّذت؛ لم أستطع التأكد."));
+            return ExecutionResult.Classified(FailureClass.UnknownOutcome, externalEffect: ExternalEffectStatus.Create("unconfirmed"));
+        }
+
+        controlSuite.Results.Put(operationId, result);
+        if (result.Unknown)
+        {
+            return ExecutionResult.Classified(FailureClass.UnknownOutcome, externalEffect: ExternalEffectStatus.Create("unconfirmed"));
+        }
+
+        return result.Success
+            ? ExecutionResult.Success(externalEffect: ExternalEffectStatus.Create("control-changed"))
+            : ExecutionResult.Classified(FailureClass.PermanentFailure, externalEffect: ExternalEffectStatus.Create("no-effect"));
     }
 
     /// <summary>
