@@ -261,6 +261,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnImportProfile(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Import a memory profile", Filter = "JSON profile (*.json)|*.json", CheckFileExists = true };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _model.Core.PrepareImport(dialog.FileName);
+        }
+    }
+
+    private void OnImportConfirm(object sender, RoutedEventArgs e) => _model.Core.ConfirmImport();
+
+    private void OnImportCancel(object sender, RoutedEventArgs e) => _model.Core.CancelImport();
+
     private void OnAttach(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Attach a file", CheckFileExists = true, Multiselect = true };

@@ -450,6 +450,44 @@ public sealed class BrainService
         }
     }
 
+    /// <summary>
+    /// Runs one registry tool on the owner's own initiative (a button in an application, not a model decision). It goes through exactly
+    /// the same classification, approval gate and observer events as a model-requested call; nothing is approved implicitly.
+    /// </summary>
+    public async Task<BrainReply> InvokeToolAsync(string label, string tool, string argumentsJson, CancellationToken cancellationToken = default)
+    {
+        var commandId = Guid.NewGuid().ToString("N");
+        using var scope = CommandScope.Begin(commandId);
+        _registry.NotifyCommandStarted(commandId);
+        Notify(o => o.CommandStarted(commandId, label, CommandOrigin.Current));
+        try
+        {
+            var result = ToolRegistry.Bound(await HandleAsync(commandId, new ToolCall("owner-" + commandId[..8], tool, argumentsJson), cancellationToken));
+            var text = result.Success ? "Done." : "I couldn't do that.";
+            try
+            {
+                using var document = JsonDocument.Parse(result.Content);
+                var key = result.Success ? "message" : "error";
+                if (document.RootElement.TryGetProperty(key, out var found) && found.GetString() is { Length: > 0 } message)
+                {
+                    text = message;
+                }
+            }
+            catch (JsonException)
+            {
+                // Keep the plain sentence.
+            }
+
+            var reply = new BrainReply(text, false, false, null, 1) { Route = "local", LocalToolSucceeded = result.Success };
+            Notify(o => o.CommandFinished(commandId, reply));
+            return reply;
+        }
+        finally
+        {
+            _registry.NotifyCommandEnded(commandId);
+        }
+    }
+
     private static bool IsNoMatch(ToolResult result) => !result.Success && result.Content.Contains(MemoryTools.NoMatch, StringComparison.Ordinal);
 
     private void Commit(List<ChatMessage> messages)

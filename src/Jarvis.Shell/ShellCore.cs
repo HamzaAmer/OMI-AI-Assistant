@@ -204,6 +204,129 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     /// <summary>The voice system is parked: the mic stays hidden/disabled until a voice runtime reports itself active.</summary>
     public bool VoiceAvailable => false;
 
+    /// <summary>True when personal memory is available, so the "About you" panel (and its import) is shown.</summary>
+    public bool MemoryEnabled => _options.Memory is not null;
+
+    private MemoryImportPreview? _importPreview;
+
+    /// <summary>The profile import the owner is reviewing, or null. It is read-only until the owner confirms and approves.</summary>
+    public MemoryImportPreview? ImportPreview
+    {
+        get => _importPreview;
+        private set
+        {
+            if (Set(ref _importPreview, value))
+            {
+                Raise(nameof(ImportOpen));
+            }
+        }
+    }
+
+    public bool ImportOpen => _importPreview is not null;
+
+    /// <summary>Reads and checks a profile file locally and shows what it would do. Nothing is stored and no model is involved.</summary>
+    public void PrepareImport(string path)
+    {
+        if (_options.Memory is not { } memory)
+        {
+            return;
+        }
+
+        CancelImport();
+        var name = Path.GetFileName(path);
+        MemoryImportPreview preview;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                preview = MemoryImportPreview.Failed(name, "The file was not found.");
+            }
+            else if (info.Length > Jarvis.Memory.MemoryImportParser.MaxFileCharacters * 4L)
+            {
+                preview = MemoryImportPreview.Failed(name, "The file is too large for a memory profile.");
+            }
+            else
+            {
+                var parsed = Jarvis.Memory.MemoryImportParser.Parse(File.ReadAllText(path));
+                if (!parsed.Ok)
+                {
+                    preview = MemoryImportPreview.Failed(name, parsed.Error!);
+                }
+                else
+                {
+                    var plan = memory.PlanImport(parsed.Candidates!, parsed.Warnings);
+                    preview = MemoryImportPreview.From(name, plan, plan.HasChanges ? memory.Stage(plan) : null);
+                }
+            }
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            preview = MemoryImportPreview.Failed(name, "The file could not be read.");
+        }
+
+        _ui.Post(() => ImportPreview = preview);
+    }
+
+    public void CancelImport()
+    {
+        if (_importPreview?.Token is { } token)
+        {
+            _options.Memory?.Discard(token);
+        }
+
+        _ui.Post(() => ImportPreview = null);
+    }
+
+    /// <summary>
+    /// The owner pressed Import. The write still needs the owner's approval: it goes through the same approval gate, card and audit as
+    /// any consequential action, and nothing is stored until it is approved.
+    /// </summary>
+    public CommandViewModel? ConfirmImport()
+    {
+        if (_importPreview is not { Token: { } token } preview)
+        {
+            return null;
+        }
+
+        var vm = new CommandViewModel("Import profile: " + preview.FileName, CommandOrigin.Desktop, _options.Time.GetUtcNow());
+        _ui.Post(() =>
+        {
+            ImportPreview = null;
+            Conversation.Add(vm);
+            while (Conversation.Count > MaxConversation)
+            {
+                Conversation.RemoveAt(0);
+            }
+
+            UpdateOrb();
+        });
+
+        var handle = _scheduler.Submit(async cancellation =>
+        {
+            using var origin = CommandOrigin.Begin(CommandOrigin.Desktop);
+            Pending.Value = vm;
+            try
+            {
+                await _brain.InvokeToolAsync("Import profile", Jarvis.Brain.MemoryTools.Import, System.Text.Json.JsonSerializer.Serialize(new { token }), cancellation);
+            }
+            catch (OperationCanceledException)
+            {
+                Finish(vm, CommandPhase.Cancelled, null);
+            }
+            catch (Exception)
+            {
+                Finish(vm, CommandPhase.Failed, "The import could not be completed. Nothing was changed.");
+            }
+            finally
+            {
+                Pending.Value = null;
+            }
+        });
+        vm.CancelAction = handle.Cancel;
+        return vm;
+    }
+
     // ------------------------------------------------------------------ owner input
 
     /// <summary>

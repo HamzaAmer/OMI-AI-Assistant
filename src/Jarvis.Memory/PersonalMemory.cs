@@ -63,6 +63,9 @@ public sealed record MemorySaveResult(MemoryOutcome Outcome, MemoryRecord? Recor
 /// <summary>What the store did for one upsert (the store is the only place that versions rows).</summary>
 public sealed record MemoryStoreWrite(MemoryOutcome Outcome, MemoryRecord Record, string? Previous);
 
+/// <summary>One fact to write in a batch.</summary>
+public sealed record MemoryUpsert(MemoryCategory Category, string Key, string Value, MemoryImportance Importance, DateTimeOffset? ExpiresAt);
+
 /// <summary>One audit row: what happened to which memory, from where. It never contains the value.</summary>
 public sealed record MemoryEvent(DateTimeOffset At, string Action, MemoryCategory Category, string Key, string MemoryId, int Version, string Source);
 
@@ -74,6 +77,9 @@ public interface IMemoryStore
 
     /// <summary>Creates, updates (superseding the old version) or leaves unchanged, in one transaction.</summary>
     MemoryStoreWrite Upsert(MemoryCategory category, string key, string value, string source, MemoryImportance importance, DateTimeOffset now, DateTimeOffset? expiresAt);
+
+    /// <summary>Writes several facts in ONE transaction: all of them, or none (an exception rolls the whole batch back).</summary>
+    IReadOnlyList<MemoryStoreWrite> UpsertMany(IReadOnlyList<MemoryUpsert> items, string source, DateTimeOffset now);
 
     /// <summary>Forgets records: their values are erased (a value-less tombstone may remain for the audit trail). Returns how many.</summary>
     int Forget(IReadOnlyCollection<string> ids, string source, DateTimeOffset now);
@@ -337,8 +343,10 @@ public sealed record MemoryForgetPlan(IReadOnlyList<MemoryRecord> Matches, bool 
 /// The Personal Memory service: the one place owner facts are saved, found, corrected, forgotten and exported. Desktop and Telegram
 /// share one instance, so there is one truth. All mutations are serialized, deterministic and audited without values.
 /// </summary>
-public sealed class PersonalMemory(IMemoryStore store, TimeProvider? time = null)
+public sealed partial class PersonalMemory(IMemoryStore store, TimeProvider? time = null)
 {
+    private readonly IMemoryStore _store = store;
+
     public const int ContextCharacterBudget = 900;
     public const int ContextItemLimit = 8;
     public const int MaxResults = 12;
@@ -416,7 +424,7 @@ public sealed class PersonalMemory(IMemoryStore store, TimeProvider? time = null
                 importance = existing.Importance;
             }
 
-            write = store.Upsert(category, key, value, source, importance, now, candidate.ExpiresAt);
+            write = _store.Upsert(category, key, value, source, importance, now, candidate.ExpiresAt);
         }
 
         if (write.Outcome is not MemoryOutcome.Unchanged)
@@ -430,7 +438,7 @@ public sealed class PersonalMemory(IMemoryStore store, TimeProvider? time = null
     // ------------------------------------------------------------------ read
 
     private List<MemoryRecord> Active(DateTimeOffset now) =>
-        [.. store.ActiveRecords().Where(r => r.ExpiresAt is null || r.ExpiresAt > now)];
+        [.. _store.ActiveRecords().Where(r => r.ExpiresAt is null || r.ExpiresAt > now)];
 
     /// <summary>Everything active, grouped order: category then key.</summary>
     public IReadOnlyList<MemoryRecord> List(MemoryCategory? category = null)
@@ -507,7 +515,7 @@ public sealed class PersonalMemory(IMemoryStore store, TimeProvider? time = null
                 .ToList();
             if (hits.Count > 0)
             {
-                store.Touch([.. hits.Select(h => h.Id)], _time.GetUtcNow());
+                _store.Touch([.. hits.Select(h => h.Id)], _time.GetUtcNow());
             }
 
             return hits;
@@ -544,7 +552,7 @@ public sealed class PersonalMemory(IMemoryStore store, TimeProvider? time = null
             chosen = [.. active.Where(r => AlwaysRelevant.Contains(r.Key)).Concat(relevant).DistinctBy(r => r.Id).Take(ContextItemLimit)];
             if (chosen.Count > 0)
             {
-                store.Touch([.. chosen.Select(r => r.Id)], _time.GetUtcNow());
+                _store.Touch([.. chosen.Select(r => r.Id)], _time.GetUtcNow());
             }
         }
 
@@ -638,7 +646,7 @@ public sealed class PersonalMemory(IMemoryStore store, TimeProvider? time = null
         int removed;
         lock (_gate)
         {
-            removed = store.Forget([.. plan.Matches.Select(m => m.Id)], source, _time.GetUtcNow());
+            removed = _store.Forget([.. plan.Matches.Select(m => m.Id)], source, _time.GetUtcNow());
         }
 
         if (removed > 0)
@@ -668,7 +676,7 @@ public sealed class PersonalMemory(IMemoryStore store, TimeProvider? time = null
             new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
-    public IReadOnlyList<MemoryEvent> Events(int limit = 50) => store.Events(limit);
+    public IReadOnlyList<MemoryEvent> Events(int limit = 50) => _store.Events(limit);
 
     private void RaiseChanged()
     {

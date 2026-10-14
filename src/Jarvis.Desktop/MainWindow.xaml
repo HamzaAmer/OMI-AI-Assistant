@@ -239,9 +239,13 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.MemoryGroups.Count, Converter={StaticResource PresentToVisibility}}">
+                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.MemoryEnabled, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel>
-                            <TextBlock Text="ABOUT YOU" Style="{StaticResource SectionTitle}" />
+                            <Grid>
+                                <TextBlock Text="ABOUT YOU" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                <Button Content="Import profile" Style="{StaticResource IconButton}" HorizontalAlignment="Right" Padding="10,2"
+                                        ToolTip="Import a JSON profile (you review it first)" Click="OnImportProfile" />
+                            </Grid>
                             <ItemsControl ItemsSource="{Binding Core.MemoryGroups}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="{x:Type shell:MemoryGroupViewModel}">
@@ -358,6 +362,58 @@
                 </Grid>
             </StackPanel>
         </Border>
+
+        <!-- Import preview: read-only until the owner confirms, then the normal approval card follows -->
+        <Popup IsOpen="{Binding Core.ImportOpen, Mode=OneWay}" Placement="Center" PlacementTarget="{Binding ElementName=ComposerBar}"
+               StaysOpen="True" AllowsTransparency="True">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="14" Padding="20" Width="560" MaxHeight="520"
+                    DataContext="{Binding Core.ImportPreview}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="IMPORT PROFILE" Style="{StaticResource SectionTitle}" />
+                    <StackPanel Grid.Row="1" Margin="0,0,0,10">
+                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Error}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}" />
+                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                        <ItemsControl ItemsSource="{Binding Warnings}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding Rows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type shell:ImportRowViewModel}">
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="80" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Action}" Style="{StaticResource Caption}" FontWeight="SemiBold" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Label}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                        <Button Content="Cancel" Margin="0,0,8,0" Padding="16,6" Click="OnImportCancel" />
+                        <Button Content="Import" Style="{StaticResource AccentButton}" Padding="16,6" IsEnabled="{Binding CanImport}" Click="OnImportConfirm" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Popup>
 
         <!-- Settings (minimal) -->
         <Popup IsOpen="{Binding SettingsOpen, Mode=TwoWay}" PlacementTarget="{Binding ElementName=SettingsToggle}" Placement="Bottom" StaysOpen="False"

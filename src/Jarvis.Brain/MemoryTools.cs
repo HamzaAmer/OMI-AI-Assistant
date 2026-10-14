@@ -62,6 +62,7 @@ public static class MemoryTools
     public const string Search = "memory_search";
     public const string List = "memory_list";
     public const string Export = "memory_export";
+    public const string Import = "memory_import";
 
     public const string NoMatch = "No matching memory was found.";
     public const string AmbiguousPrefix = "Several memories match: ";
@@ -223,6 +224,49 @@ public static class MemoryTools
                     return Task.FromResult(ToolResult.Ok(new { count = all.Count, memories = all.Select(Shape) }));
                 },
                 _ => "Read personal memory"),
+
+            new ToolDefinition(
+                Import,
+                "Applies a previewed memory profile import. Only the application's import flow calls this.",
+                [new ToolParameter("token", "The preview token.", ToolParameterKind.String, true, 40)],
+                ToolSafety.ReversibleAction,
+                (args, _) =>
+                {
+                    if (args.ApprovalFingerprint is null)
+                    {
+                        return Task.FromResult(ToolResult.Error("Not executed: importing memory needs the owner's approval."));
+                    }
+
+                    try
+                    {
+                        var result = memory.ApplyStaged(args.GetString("token") ?? string.Empty, Source());
+                        return Task.FromResult(ToolResult.Ok(new
+                        {
+                            status = "imported",
+                            created = result.Created,
+                            updated = result.Updated,
+                            unchanged = result.Unchanged,
+                            message = $"تم استيراد الملف: {result.Created} جديدة، {result.Updated} محدّثة، {result.Unchanged} بدون تغيير. · Imported: {result.Created} new, {result.Updated} updated, {result.Unchanged} unchanged.",
+                        }));
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return Task.FromResult(ToolResult.Error("The import preview has expired. Choose the file again."));
+                    }
+                },
+                args =>
+                {
+                    var plan = memory.Staged(args.GetString("token") ?? string.Empty);
+                    return plan is null
+                        ? "Import a profile into personal memory"
+                        : $"Import a profile into personal memory: {plan.Count(ImportAction.New)} new, {plan.Count(ImportAction.Update)} updates (values not shown)";
+                },
+                (args, _) => Task.FromResult<ToolResult?>(memory.Staged(args.GetString("token") ?? string.Empty) is null
+                    ? ToolResult.Error("The import preview has expired. Choose the file again.")
+                    : null))
+            {
+                HiddenFromModel = true,
+            },
 
             new ToolDefinition(
                 Export,

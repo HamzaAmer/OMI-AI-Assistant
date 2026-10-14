@@ -68,10 +68,36 @@ public sealed class SqliteMemoryStore : IMemoryStore
         return result;
     }
 
-    public MemoryStoreWrite Upsert(MemoryCategory category, string key, string value, string source, MemoryImportance importance, DateTimeOffset now, DateTimeOffset? expiresAt)
+    public MemoryStoreWrite Upsert(MemoryCategory category, string key, string value, string source, MemoryImportance importance, DateTimeOffset now, DateTimeOffset? expiresAt) =>
+        UpsertMany([new MemoryUpsert(category, key, value, importance, expiresAt)], source, now)[0];
+
+    public IReadOnlyList<MemoryStoreWrite> UpsertMany(IReadOnlyList<MemoryUpsert> items, string source, DateTimeOffset now)
     {
         using var connection = _database.Open();
         using var transaction = connection.BeginTransaction();
+        var writes = new List<MemoryStoreWrite>(items.Count);
+        try
+        {
+            foreach (var item in items)
+            {
+                writes.Add(UpsertCore(connection, transaction, item, source, now));
+            }
+
+            transaction.Commit();
+        }
+        catch
+        {
+            // All or none: nothing of a failed batch stays.
+            transaction.Rollback();
+            throw;
+        }
+
+        return writes;
+    }
+
+    private MemoryStoreWrite UpsertCore(SqliteConnection connection, SqliteTransaction transaction, MemoryUpsert item, string source, DateTimeOffset now)
+    {
+        var (category, key, value, importance, expiresAt) = (item.Category, item.Key, item.Value, item.Importance, item.ExpiresAt);
         MemoryRecord? existing;
         using (var select = connection.CreateCommand())
         {
@@ -86,22 +112,20 @@ public sealed class SqliteMemoryStore : IMemoryStore
         var stamp = now.ToUnixTimeMilliseconds();
         if (existing is not null && string.Equals(existing.Value, value, StringComparison.Ordinal))
         {
-            if (existing.Importance != importance || existing.ExpiresAt != expiresAt)
+            if (existing.Importance == importance && existing.ExpiresAt == expiresAt)
             {
-                using var touch = connection.CreateCommand();
-                touch.Transaction = transaction;
-                touch.CommandText = "UPDATE memory_items SET importance = $i, expires_at = $e, updated_at = $u WHERE id = $id";
-                touch.Parameters.AddWithValue("$i", (int)importance);
-                touch.Parameters.AddWithValue("$e", expiresAt is null ? DBNull.Value : expiresAt.Value.ToUnixTimeMilliseconds());
-                touch.Parameters.AddWithValue("$u", stamp);
-                touch.Parameters.AddWithValue("$id", existing.Id);
-                touch.ExecuteNonQuery();
-                transaction.Commit();
-                return new MemoryStoreWrite(MemoryOutcome.Unchanged, existing with { Importance = importance, ExpiresAt = expiresAt, UpdatedAt = now }, null);
+                return new MemoryStoreWrite(MemoryOutcome.Unchanged, existing, null);
             }
 
-            transaction.Rollback();
-            return new MemoryStoreWrite(MemoryOutcome.Unchanged, existing, null);
+            using var touch = connection.CreateCommand();
+            touch.Transaction = transaction;
+            touch.CommandText = "UPDATE memory_items SET importance = $i, expires_at = $e, updated_at = $u WHERE id = $id";
+            touch.Parameters.AddWithValue("$i", (int)importance);
+            touch.Parameters.AddWithValue("$e", expiresAt is null ? DBNull.Value : expiresAt.Value.ToUnixTimeMilliseconds());
+            touch.Parameters.AddWithValue("$u", stamp);
+            touch.Parameters.AddWithValue("$id", existing.Id);
+            touch.ExecuteNonQuery();
+            return new MemoryStoreWrite(MemoryOutcome.Unchanged, existing with { Importance = importance, ExpiresAt = expiresAt, UpdatedAt = now }, null);
         }
 
         var id = Guid.NewGuid().ToString("N");
@@ -140,7 +164,6 @@ public sealed class SqliteMemoryStore : IMemoryStore
         }
 
         AddEvent(connection, transaction, stamp, outcome == MemoryOutcome.Created ? "create" : "update", category, key, id, version, source);
-        transaction.Commit();
         var record = new MemoryRecord(id, category, key, value, source, DateTimeOffset.FromUnixTimeMilliseconds(created), now, null, expiresAt, importance, version);
         return new MemoryStoreWrite(outcome, record, existing?.Value);
     }

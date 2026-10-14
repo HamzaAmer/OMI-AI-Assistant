@@ -99,6 +99,9 @@ public sealed record ToolDefinition(
     /// </summary>
     public ToolSafety SafetyOf(ToolArguments arguments) => SafetyFor?.Invoke(arguments) ?? Safety;
 
+    /// <summary>True for a tool only an application flow (not the model) may call, such as applying an import the owner just previewed.</summary>
+    public bool HiddenFromModel { get; init; }
+
     public string SchemaJson
     {
         get
@@ -176,7 +179,7 @@ public sealed class ToolRegistry
     internal void NotifyCommandEnded(string commandId) => CommandEnded?.Invoke(commandId);
 
     public IReadOnlyList<LlmToolDefinition> LlmDefinitions =>
-        [.. _tools.Values.Select(t => new LlmToolDefinition(t.Name, t.Description, t.SchemaJson))];
+        [.. _tools.Values.Where(t => !t.HiddenFromModel).Select(t => new LlmToolDefinition(t.Name, t.Description, t.SchemaJson))];
 
     public ToolValidation Validate(ToolCall call)
     {

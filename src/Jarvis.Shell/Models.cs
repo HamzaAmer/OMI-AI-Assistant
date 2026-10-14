@@ -387,6 +387,53 @@ public sealed record ActiveTaskItem(string Key, string Title, string Detail, int
 
 public sealed record ActivityItem(string Text, bool Success, DateTimeOffset At);
 
+/// <summary>One line of an import preview, ready to show.</summary>
+public sealed record ImportRowViewModel(string Label, string Action, string Detail);
+
+/// <summary>What choosing a profile file produced: counts and rows to review, or a plain error. Showing it changes nothing.</summary>
+public sealed class MemoryImportPreview
+{
+    public string FileName { get; init; } = string.Empty;
+
+    public string? Error { get; init; }
+
+    public string? Token { get; init; }
+
+    public string Summary { get; init; } = string.Empty;
+
+    public IReadOnlyList<ImportRowViewModel> Rows { get; init; } = [];
+
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    public bool CanImport => Token is not null && Error is null;
+
+    public bool HasError => Error is not null;
+
+    public static MemoryImportPreview Failed(string fileName, string error) => new() { FileName = fileName, Error = error };
+
+    public static MemoryImportPreview From(string fileName, Jarvis.Memory.ImportPlan plan, string? token)
+    {
+        var rows = plan.Entries
+            .OrderBy(e => e.Action)
+            .ThenBy(e => e.Category)
+            .ThenBy(e => e.Key, StringComparer.Ordinal)
+            .Select(e => new ImportRowViewModel(
+                Jarvis.Brain.MemoryWords.Category(e.Category, false) + " · " + Jarvis.Brain.MemoryWords.Label(e.Key, false),
+                e.Action.ToString(),
+                e.Action switch
+                {
+                    Jarvis.Memory.ImportAction.Update => $"{e.ExistingValue} → {e.Value}",
+                    Jarvis.Memory.ImportAction.New or Jarvis.Memory.ImportAction.Unchanged => e.Value ?? string.Empty,
+                    _ => e.Reason ?? string.Empty,
+                }))
+            .ToList();
+        var summary = $"New: {plan.Count(Jarvis.Memory.ImportAction.New)} · Updates: {plan.Count(Jarvis.Memory.ImportAction.Update)} · " +
+                      $"Unchanged: {plan.Count(Jarvis.Memory.ImportAction.Unchanged)} · Rejected: {plan.Count(Jarvis.Memory.ImportAction.Rejected)} · " +
+                      $"Invalid: {plan.Count(Jarvis.Memory.ImportAction.Invalid)}";
+        return new MemoryImportPreview { FileName = fileName, Token = token, Summary = summary, Rows = rows, Warnings = plan.Warnings };
+    }
+}
+
 /// <summary>One remembered fact as the owner sees it: a friendly label and the value, with a way to forget just this one.</summary>
 public sealed class MemoryItemViewModel(string label, string value, ICommand forget)
 {
