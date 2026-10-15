@@ -22,7 +22,7 @@ public static class ScheduleTools
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static IReadOnlyList<ToolDefinition> CreateAll(SchedulerService scheduler)
+    public static IReadOnlyList<ToolDefinition> CreateAll(SchedulerService scheduler, IScheduleLinker? linker = null)
     {
         ArgumentNullException.ThrowIfNull(scheduler);
 
@@ -89,9 +89,14 @@ public static class ScheduleTools
 
                             var task = scheduler.Create(new SchedulerService.CreateRequest(
                                 parsed.Body, parsed.Body, action, parsed.Spec, CommandOrigin.Current ?? "local"));
-                            return Task.FromResult(task is null
-                                ? ToolResult.Error("That time has already passed or cannot be scheduled. Give a time in the future.")
-                                : ToolResult.Ok(new { status = "created", task = Shape(task) }));
+                            if (task is null)
+                            {
+                                return Task.FromResult(ToolResult.Error("That time has already passed or cannot be scheduled. Give a time in the future."));
+                            }
+
+                            // With a current focus the reminder is grouped under that project; otherwise nothing is guessed.
+                            var linkedTo = linker?.LinkToFocus(task.Ref);
+                            return Task.FromResult(ToolResult.Ok(new { status = "created", task = Shape(task), project = linkedTo }));
                         default:
                             return Task.FromResult(ToolResult.Error("That is not a scheduling request I understand."));
                     }
@@ -245,4 +250,17 @@ public static class ScheduleTools
         // A consequential command (for example erasing memories) may be scheduled: every occurrence asks for approval again.
         return !intent.Tool.StartsWith("schedule_", StringComparison.Ordinal) && intent.Tool is not MemoryTools.Import;
     }
+}
+
+/// <summary>Groups a freshly created reminder under the owner's current focus project, if there is one. It never changes the schedule.</summary>
+public interface IScheduleLinker
+{
+    /// <summary>The name of the project the schedule was linked to, or null when there was no current focus.</summary>
+    string? LinkToFocus(int scheduleRef);
+}
+
+/// <summary>The bounded, tagged working-context block for a model request (null when nothing is relevant).</summary>
+public interface IAgentContextSource
+{
+    string? ContextFor(string request);
 }

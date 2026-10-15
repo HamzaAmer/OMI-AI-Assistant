@@ -276,6 +276,75 @@
                         </StackPanel>
                     </Border>
 
+                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.AgentEnabled, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="FOCUS" Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="{Binding Core.Agent.Focus}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="PROJECTS" Style="{StaticResource Caption}" Margin="0,8,0,4" />
+                            <ItemsControl ItemsSource="{Binding Core.Agent.Projects}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:AgentItemViewModel}">
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="&#xE8D7;" Style="{StaticResource IconButton}" Width="26" Height="26" FontSize="11"
+                                                    ToolTip="Make this the current focus" Command="{Binding Action}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="GOALS" Style="{StaticResource Caption}" Margin="0,8,0,4" />
+                            <ItemsControl ItemsSource="{Binding Core.Agent.Goals}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:AgentItemViewModel}">
+                                        <StackPanel Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="OPEN LOOPS" Style="{StaticResource Caption}" Margin="0,8,0,4" />
+                            <ItemsControl ItemsSource="{Binding Core.Agent.Loops}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:AgentItemViewModel}">
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="&#xE73E;" Style="{StaticResource IconButton}" Width="26" Height="26" FontSize="11"
+                                                    ToolTip="Resolve" Command="{Binding Action}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="UPCOMING" Style="{StaticResource Caption}" Margin="0,8,0,4" />
+                            <ItemsControl ItemsSource="{Binding Core.Agent.Upcoming}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:AgentItemViewModel}">
+                                        <StackPanel Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="BRIEF" Style="{StaticResource Caption}" Margin="0,8,0,4" />
+                            <TextBlock Text="{Binding Core.Agent.Brief}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource Panel}" Visibility="{Binding Core.SchedulesEnabled, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel>
                             <TextBlock Text="TASKS &amp; REMINDERS" Style="{StaticResource SectionTitle}" />

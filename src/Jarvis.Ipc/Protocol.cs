@@ -48,6 +48,10 @@ public static class Msg
     public const string Shutdown = "shutdown";
     public const string Schedules = "schedules.list";
     public const string ScheduleAct = "schedules.act";
+    public const string Agent = "agent.snapshot";
+    public const string AgentFocus = "agent.focus.set";
+    public const string AgentLoopResolve = "agent.loop.resolve";
+    public const string AgentBrief = "agent.brief";
 
     public const string EvCommandStarted = "ev.command.started";
     public const string EvThinking = "ev.thinking";
@@ -67,6 +71,8 @@ public static class Msg
     public const string EvSchedules = "ev.schedules";
     public const string EvScheduleEvent = "ev.schedule.event";
     public const string EvReminder = "ev.reminder";
+    public const string EvAgent = "ev.agent";
+    public const string EvAgentNotice = "ev.agent.notice";
 }
 
 /// <summary>One framed message: protocol version, type, an optional request id and a JSON body.</summary>
@@ -160,3 +166,23 @@ public sealed record ScheduleEventDto(string Kind, int Ref, string Title, string
 
 /// <summary>A reminder that reached the owner (shown in the Activity feed and as a notification).</summary>
 public sealed record ReminderEvent(string OccurrenceId, int Ref, string Title, bool Late, string ScheduledUtc);
+
+// ---- personal agent (the runtime owns the structured context; a client reads it and asks for a few actions)
+public sealed record AgentNameBody(string Name);
+
+public sealed record AgentRefBody(int Ref);
+
+public sealed record AgentReplyDto(bool Ok, string Text);
+
+public sealed record AgentItemDto(int Ref, string Title, string Detail, bool Flag);
+
+public sealed record AgentSnapshotDto(
+    string? Focus,
+    IReadOnlyList<AgentItemDto> Projects,
+    IReadOnlyList<AgentItemDto> Goals,
+    IReadOnlyList<AgentItemDto> Loops,
+    IReadOnlyList<AgentItemDto> Upcoming,
+    string Brief);
+
+/// <summary>One proactive notice (throttled by the runtime: never repeated within a day, a small daily budget).</summary>
+public sealed record AgentNoticeEvent(string Text);

@@ -19,6 +19,9 @@ public sealed class RuntimeParts
     /// <summary>The durable scheduler (reminders and scheduled commands). Owned by the runtime, never by a client.</summary>
     public Jarvis.Scheduling.SchedulerService? Schedules { get; init; }
 
+    /// <summary>The personal agent (projects, goals, follow-ups, focus). Owned by the runtime; clients read and ask for a few actions.</summary>
+    public Jarvis.Intelligence.PersonalAgent? Agent { get; init; }
+
     public required CommandScheduler Scheduler { get; init; }
 
     public required IApprovalAuthority Authority { get; init; }
@@ -86,6 +89,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         if (parts.Schedules is { } schedules)
         {
             schedules.Changed += OnScheduleEvent;
+        }
+
+        if (parts.Agent is { } agent)
+        {
+            agent.Changed += OnAgentEvent;
         }
 
         parts.Authority.Raised += OnApprovalRaised;
@@ -209,6 +217,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
             if (_parts.Schedules is not null)
             {
                 client.Enqueue(IpcEnvelope.Create(Msg.EvSchedules, ScheduleList()));
+            }
+
+            if (_parts.Agent is not null)
+            {
+                client.Enqueue(IpcEnvelope.Create(Msg.EvAgent, AgentSnapshot()));
             }
 
             client.Enqueue(IpcEnvelope.Create(Msg.EvReplayBegin));
@@ -350,6 +363,19 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
                     break;
                 case Msg.ScheduleAct when request.Read<ScheduleActionBody>() is { } act && _parts.Schedules is { } schedules:
                     Reply(new AckReply(ActOnSchedule(schedules, act)));
+                    break;
+                case Msg.Agent when _parts.Agent is not null:
+                    Reply(AgentSnapshot());
+                    break;
+                case Msg.AgentFocus when request.Read<AgentNameBody>() is { } focus && _parts.Agent is { } focusAgent:
+                    Reply(ToDto(focusAgent.Execute(new Jarvis.Intelligence.AgentCommand(
+                        string.IsNullOrWhiteSpace(focus.Name) ? "focus_clear" : "focus_set", focus.Name))));
+                    break;
+                case Msg.AgentLoopResolve when request.Read<AgentRefBody>() is { } loop && _parts.Agent is { } loopAgent:
+                    Reply(ToDto(loopAgent.Execute(new Jarvis.Intelligence.AgentCommand("loop_resolve", Ref: loop.Ref))));
+                    break;
+                case Msg.AgentBrief when _parts.Agent is { } briefAgent:
+                    Reply(ToDto(briefAgent.Brief()));
                     break;
                 case Msg.Shutdown:
                     Reply(new AckReply(true));
@@ -553,6 +579,59 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         };
     }
 
+    private static AgentReplyDto ToDto(Jarvis.Intelligence.AgentReply reply) => new(reply.Ok, reply.English);
+
+    private AgentSnapshotDto AgentSnapshot()
+    {
+        if (_parts.Agent is not { } agent)
+        {
+            return new AgentSnapshotDto(null, [], [], [], [], string.Empty);
+        }
+
+        var snapshot = agent.FullSnapshot();
+        var focus = agent.Focus();
+        var now = _time.GetUtcNow();
+        return new AgentSnapshotDto(
+            snapshot.FocusName,
+            [.. snapshot.Projects.Select(p => new AgentItemDto(p.Ref, p.Name, p.Status.ToString(), p.Id == focus?.Id))],
+            [.. snapshot.Goals.Select(g => new AgentItemDto(g.Ref, g.Title, g.TargetDate is { } d ? d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : g.Status.ToString(), g.Status == Jarvis.Intelligence.GoalStatus.Active))],
+            [.. snapshot.Loops.Select(l => new AgentItemDto(l.Ref, l.Title, l.Status.ToString(), l.DueAt is { } due && due < now))],
+            [.. snapshot.Upcoming.Select(u => new AgentItemDto(u.Ref, u.Title, u.WhenEnglish, false))],
+            snapshot.Brief);
+    }
+
+    private void OnAgentEvent(Jarvis.Intelligence.AgentEvent e)
+    {
+        // Domain events only; scoring and relevance internals are never published.
+        Publish(IpcEnvelope.Create(Msg.EvAgent, AgentSnapshot()));
+    }
+
+    /// <summary>
+    /// The proactive notices that may be shown now (throttled and budgeted by the agent), recorded like any activity so a Desktop that
+    /// connects later still sees them. Informational only: nothing here triggers an action.
+    /// </summary>
+    public IReadOnlyList<string> RaiseAgentNotices()
+    {
+        if (_parts.Agent is not { } agent)
+        {
+            return [];
+        }
+
+        var lines = new List<string>();
+        if (agent.StartupNotice(arabic: false) is { } startup)
+        {
+            lines.Add(startup);
+        }
+
+        lines.AddRange(agent.Surface().Select(s => s.English));
+        foreach (var line in lines)
+        {
+            Record(null, IpcEnvelope.Create(Msg.EvAgentNotice, new AgentNoticeEvent(line)));
+        }
+
+        return lines;
+    }
+
     private void OnScheduleEvent(Jarvis.Scheduling.ScheduleEvent e)
     {
         // Domain events only (created, paused, due, delivered, failed ...): never a timer tick.
@@ -624,6 +703,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         if (_parts.Schedules is { } owned)
         {
             owned.Changed -= OnScheduleEvent;
+        }
+
+        if (_parts.Agent is { } ownedAgent)
+        {
+            ownedAgent.Changed -= OnAgentEvent;
         }
 
         foreach (var source in _correlations.Values)

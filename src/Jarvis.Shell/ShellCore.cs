@@ -18,6 +18,9 @@ public sealed class ShellCoreOptions
     /// <summary>The "Tasks" panel source (reminders and scheduled commands). The runtime owns them.</summary>
     public IScheduleSource? Schedules { get; init; }
 
+    /// <summary>The personal agent panel source (focus, goals, follow-ups, upcoming, brief). The runtime owns it.</summary>
+    public IAgentSource? AgentSource { get; init; }
+
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
     public IStatusSource? Status { get; init; }
@@ -107,7 +110,58 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             schedules.ReminderDue += OnReminderDue;
             RefreshSchedules();
         }
+
+        if (_options.AgentSource is { } agentSource)
+        {
+            agentSource.Changed += RefreshAgent;
+            agentSource.NoticeRaised += OnAgentNotice;
+            RefreshAgent();
+        }
     }
+
+    /// <summary>True when the runtime offers the personal agent, so the Focus panel is shown.</summary>
+    public bool AgentEnabled => _options.AgentSource is not null;
+
+    public AgentPanelViewModel Agent { get; } = new();
+
+    public void RefreshAgent()
+    {
+        if (_options.AgentSource is not { } source || source.Current() is not { } snapshot)
+        {
+            return;
+        }
+
+        _ui.Post(() =>
+        {
+            Agent.Focus = snapshot.Focus is { Length: > 0 } f ? f : "No current focus";
+            Agent.Brief = snapshot.Brief;
+            Replace(Agent.Projects, snapshot.Projects.Select(p => new AgentItemViewModel(
+                p.Ref, p.Title, p.Detail + (p.Flag ? " âک…" : string.Empty), new RelayCommand(_ => _ = source.SetFocusAsync(p.Title)))));
+            Replace(Agent.Goals, snapshot.Goals.Select(g => new AgentItemViewModel(g.Ref, g.Title, g.Detail, null)));
+            Replace(Agent.Loops, snapshot.Loops.Select(l => new AgentItemViewModel(
+                l.Ref, l.Title, l.Detail + (l.Flag ? " â€” overdue" : string.Empty), new RelayCommand(_ => _ = source.ResolveLoopAsync(l.Ref)))));
+            Replace(Agent.Upcoming, snapshot.Upcoming.Select(u => new AgentItemViewModel(u.Ref, u.Title, u.Detail, null)));
+        });
+    }
+
+    private static void Replace(ObservableCollection<AgentItemViewModel> target, IEnumerable<AgentItemViewModel> items)
+    {
+        target.Clear();
+        foreach (var item in items)
+        {
+            target.Add(item);
+        }
+    }
+
+    // A proactive notice (throttled by the runtime) becomes one Activity entry; it never triggers anything.
+    private void OnAgentNotice(string text) => _ui.Post(() =>
+    {
+        Activity.Insert(0, new ActivityItem("â€¢ " + Plain(text), true, _options.Time.GetUtcNow()));
+        while (Activity.Count > MaxActivity)
+        {
+            Activity.RemoveAt(Activity.Count - 1);
+        }
+    });
 
     /// <summary>The runtime's reminders and scheduled commands (none when empty).</summary>
     public ObservableCollection<ScheduleItemViewModel> Schedules { get; } = [];

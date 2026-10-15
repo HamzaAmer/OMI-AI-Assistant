@@ -444,6 +444,47 @@ public sealed class MemoryItemViewModel(string label, string value, ICommand for
     public ICommand ForgetCommand { get; } = forget;
 }
 
+/// <summary>One item of the personal agent panel (a project, goal, follow-up or upcoming schedule).</summary>
+public sealed class AgentItemViewModel(int reference, string title, string detail, ICommand? action)
+{
+    public int Ref { get; } = reference;
+
+    public string Title { get; } = "#" + reference + " " + title;
+
+    public string Detail { get; } = detail;
+
+    public ICommand? Action { get; } = action;
+
+    public bool HasAction => Action is not null;
+}
+
+/// <summary>The Focus panel: current project, top goals, open follow-ups, upcoming and the brief.</summary>
+public sealed class AgentPanelViewModel : Observable
+{
+    private string _focus = "No current focus";
+    private string _brief = string.Empty;
+
+    public string Focus
+    {
+        get => _focus;
+        set => Set(ref _focus, value);
+    }
+
+    public string Brief
+    {
+        get => _brief;
+        set => Set(ref _brief, value);
+    }
+
+    public System.Collections.ObjectModel.ObservableCollection<AgentItemViewModel> Projects { get; } = [];
+
+    public System.Collections.ObjectModel.ObservableCollection<AgentItemViewModel> Goals { get; } = [];
+
+    public System.Collections.ObjectModel.ObservableCollection<AgentItemViewModel> Loops { get; } = [];
+
+    public System.Collections.ObjectModel.ObservableCollection<AgentItemViewModel> Upcoming { get; } = [];
+}
+
 /// <summary>One reminder or scheduled command in the Tasks panel.</summary>
 public sealed class ScheduleItemViewModel(ScheduleRow row, ICommand pauseResume, ICommand cancel, ICommand runNow)
 {

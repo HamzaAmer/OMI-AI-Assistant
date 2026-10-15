@@ -8,6 +8,7 @@ using Jarvis.Infrastructure.Telegram;
 using Jarvis.Ipc;
 using Jarvis.Memory;
 using Jarvis.Runtime;
+using Jarvis.Intelligence;
 using Jarvis.Scheduling;
 using Jarvis.Shell;
 
@@ -125,6 +126,9 @@ internal sealed class RuntimeFixture : IAsyncDisposable
 
     public IApprovalAuthority? Authority { get; set; }
 
+    /// <summary>The personal agent of this runtime when it was started with scheduling (same database, a manual clock).</summary>
+    public PersonalAgent? Agent { get; set; }
+
     public static RuntimeFixture Create(string? directory = null)
     {
         var dir = directory ?? Path.Combine(Path.GetTempPath(), "jarvis-rt-" + Guid.NewGuid().ToString("N")[..8]);
@@ -183,7 +187,11 @@ internal sealed class RuntimeFixture : IAsyncDisposable
             Scheduler?.Dispose();
             Scheduler = new SchedulerService(new SqliteScheduleStore(database), scheduleTime);
             Scheduler.SetTimeZone("UTC");
-            Registry.Register(ScheduleTools.CreateAll(Scheduler));
+            var agentEnvironment = new RuntimeAgentEnvironment(Scheduler) { Memory = () => Memory };
+            Agent = new PersonalAgent(new SqliteAgentStore(database), scheduleTime, agentEnvironment);
+            Registry.Register(ScheduleTools.CreateAll(Scheduler, new FocusScheduleLinker(Agent)));
+            Registry.Register(AgentTools.CreateAll(Agent));
+            brain.AgentContext = new AgentContextAdapter(Agent);
             desktopReminders = new RuntimeActivityChannel();
             Scheduler.Handler = new ScheduledOccurrenceHandler(
                 [desktopReminders, new TelegramReminderChannel(Api, Owner)],
@@ -198,6 +206,7 @@ internal sealed class RuntimeFixture : IAsyncDisposable
             Brain = brain,
             Scheduler = scheduler,
             Schedules = Scheduler,
+            Agent = Agent,
             Authority = authority,
             Memory = Memory,
             Status = new FixedStatus(),

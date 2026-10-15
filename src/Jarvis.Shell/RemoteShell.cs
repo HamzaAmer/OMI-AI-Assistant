@@ -21,6 +21,7 @@ public static class RemoteShell
                 ProgressSource = runtime,
                 MemoryPanel = runtime,
                 Schedules = runtime,
+                AgentSource = runtime,
                 RunTool = runtime.RunQuickAsync,
             });
 

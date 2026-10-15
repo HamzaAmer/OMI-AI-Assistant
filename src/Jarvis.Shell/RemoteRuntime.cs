@@ -169,7 +169,7 @@ public sealed class StartupRegistration(string runKeyPath = @"Software\Microsoft
 /// approval authority, a status source, a memory panel and a progress source; every piece of state it shows lives in the runtime.
 /// It reconnects with bounded backoff, replays what a late connection missed, and never starts the runtime in a loop.
 /// </summary>
-public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IScheduleSource, IAsyncDisposable
+public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IScheduleSource, IAgentSource, IAsyncDisposable
 {
     public const string OfflineMessage = "JARVIS runtime is offline. Reconnecting… · الـ Runtime غير متصل، جارٍ إعادة الاتصال.";
 
@@ -484,6 +484,23 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
                 }
 
                 break;
+            case Msg.EvAgent when message.Read<AgentSnapshotDto>() is { } agent:
+                _agent = agent;
+                AgentChanged?.Invoke();
+                break;
+            case Msg.EvAgentNotice when message.Read<AgentNoticeEvent>() is { } notice:
+                bool freshNotice;
+                lock (_gate)
+                {
+                    freshNotice = _seenNotices.Add(notice.Text);
+                }
+
+                if (freshNotice)
+                {
+                    NoticeRaised?.Invoke(notice.Text);
+                }
+
+                break;
             case Msg.EvTelegram when message.Read<TelegramEvent>() is { } telegram:
                 TelegramChanged?.Invoke(telegram.Status);
                 break;
@@ -634,6 +651,59 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
         catch (Exception failure) when (failure is IOException or TimeoutException)
         {
             return ToolResult.Error(OfflineMessage);
+        }
+    }
+
+    // ------------------------------------------------------------------ IAgentSource
+
+    private AgentSnapshotDto? _agent;
+    private readonly HashSet<string> _seenNotices = new(StringComparer.Ordinal);
+
+    private event Action? AgentChanged;
+
+    event Action? IAgentSource.Changed
+    {
+        add => AgentChanged += value;
+        remove => AgentChanged -= value;
+    }
+
+    public event Action<string>? NoticeRaised;
+
+    AgentSnapshotDto? IAgentSource.Current() => _agent;
+
+    public async Task<bool> SetFocusAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (_client is not { } client)
+        {
+            return false;
+        }
+
+        try
+        {
+            var reply = await client.RequestAsync(Msg.AgentFocus, new AgentNameBody(name), TimeSpan.FromSeconds(5), cancellationToken);
+            return reply.Read<AgentReplyDto>() is { Ok: true };
+        }
+        catch (Exception failure) when (failure is IOException or TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    public async Task<bool> ResolveLoopAsync(int reference, CancellationToken cancellationToken = default)
+    {
+        if (_client is not { } client)
+        {
+            return false;
+        }
+
+        try
+        {
+            var reply = await client.RequestAsync(Msg.AgentLoopResolve, new AgentRefBody(reference), TimeSpan.FromSeconds(5), cancellationToken);
+            return reply.Read<AgentReplyDto>() is { Ok: true };
+        }
+        catch (Exception failure) when (failure is IOException or TimeoutException)
+        {
+            return false;
         }
     }
 

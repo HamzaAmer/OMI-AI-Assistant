@@ -9,6 +9,7 @@ using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Telegram;
 using Jarvis.Infrastructure.Windows;
 using Jarvis.Ipc;
+using Jarvis.Intelligence;
 using Jarvis.Scheduling;
 using Jarvis.Shell;
 
@@ -125,7 +126,12 @@ public static class RuntimeComposition
 
         // The durable scheduler: schedules and occurrences live in the runtime database; the tools are reached by the local router.
         var schedules = new SchedulerService(new SqliteScheduleStore(new SqliteDatabase(runtime.DatabasePath)), TimeProvider.System, log);
-        registry.Register(ScheduleTools.CreateAll(schedules));
+        // The personal agent: structured working context (projects, goals, follow-ups, focus) in the same database. It reads schedules and
+        // memory and writes only its own records; it has no way to invoke a capability.
+        var agentEnvironment = new RuntimeAgentEnvironment(schedules);
+        var agent = new PersonalAgent(new SqliteAgentStore(new SqliteDatabase(runtime.DatabasePath)), TimeProvider.System, agentEnvironment);
+        registry.Register(ScheduleTools.CreateAll(schedules, new FocusScheduleLinker(agent)));
+        registry.Register(AgentTools.CreateAll(agent));
 
         var holder = new RuntimeBuildHolder();
         ILlmClient llm = new UnavailableLlm();
@@ -140,6 +146,8 @@ public static class RuntimeComposition
         var brain = new BrainService(llm, registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
         brain.Timing += timing => log(timing.ToLine());
         var memory = PersonalMemoryModule.Attach(registry, brain, runtime.DatabasePath);
+        agentEnvironment.Memory = () => memory;
+        brain.AgentContext = new AgentContextAdapter(agent);
 
         TelegramTransport? transport = null;
         if (api is not null && telegramGate is not null && store is not null)
@@ -162,6 +170,7 @@ public static class RuntimeComposition
         var parts = new RuntimeParts
         {
             Schedules = schedules,
+            Agent = agent,
             Brain = brain,
             Scheduler = scheduler,
             Authority = authority,
@@ -333,6 +342,7 @@ public sealed class RuntimeHostApp : IAsyncDisposable
 
             server.Start();
             build.Parts.Schedules?.Start();
+            service.RaiseAgentNotices();
             log("startup: ready");
             problem = null;
             return app;

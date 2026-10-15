@@ -158,6 +158,12 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             return scheduling;
         }
 
+        // Personal agent context: focus, projects, goals, follow-ups, milestones and the brief (explicit commands only).
+        if (LocalAgentIntents.TryMatch(utterance, arabicInput) is { } agent)
+        {
+            return agent;
+        }
+
         // Explicit memory commands (save, forget, list) come first and keep the owner's original spelling and case.
         if (LocalMemoryIntents.TryMatch(utterance, arabicInput, questions: false) is { } memory)
         {

@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Jarvis.Memory\Jarvis.Memory.csproj" />
     <ProjectReference Include="..\Jarvis.Scheduling\Jarvis.Scheduling.csproj" />
+    <ProjectReference Include="..\Jarvis.Intelligence\Jarvis.Intelligence.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

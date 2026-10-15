@@ -84,6 +84,12 @@ public sealed class BrainService
     /// </summary>
     public PersonalMemory? Memory { get; set; }
 
+    /// <summary>
+    /// The personal agent's bounded working context (focus, goals, follow-ups, upcoming, matching facts) as tagged DATA for a model
+    /// request. It comes only from durable local records; the model is never authoritative for any of it.
+    /// </summary>
+    public IAgentContextSource? AgentContext { get; set; }
+
     /// <summary>Raised once per command with its sanitized timing.</summary>
     public event Action<CommandTiming>? Timing;
 
@@ -248,6 +254,20 @@ public sealed class BrainService
             var steps = 0;
             var halted = false;
             ChatMessage? memoryNote = null;
+            ChatMessage? agentNote = null;
+            try
+            {
+                var askedAbout = mine.LastOrDefault(m => m.Role == ChatRole.User)?.Content;
+                if (AgentContext is { } agentContext && askedAbout is not null && agentContext.ContextFor(askedAbout) is { } working)
+                {
+                    agentNote = new ChatMessage(ChatRole.System, working);
+                }
+            }
+            catch (Exception)
+            {
+                agentNote = null;
+            }
+
             try
             {
                 var asked = mine.LastOrDefault(m => m.Role == ChatRole.User)?.Content;
@@ -263,7 +283,7 @@ public sealed class BrainService
 
             while (true)
             {
-                var notes = new List<ChatMessage>(2);
+                var notes = new List<ChatMessage>(3);
                 if (busyNote is not null)
                 {
                     notes.Add(busyNote);
@@ -272,6 +292,11 @@ public sealed class BrainService
                 if (memoryNote is not null)
                 {
                     notes.Add(memoryNote);
+                }
+
+                if (agentNote is not null)
+                {
+                    notes.Add(agentNote);
                 }
 
                 var visible = (IReadOnlyList<ChatMessage>)[.. snapshot, .. notes, .. mine];

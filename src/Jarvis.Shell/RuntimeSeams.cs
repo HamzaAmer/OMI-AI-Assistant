@@ -1,5 +1,6 @@
 using Jarvis.Brain;
 using Jarvis.Infrastructure.Computer;
+using Jarvis.Ipc;
 using Jarvis.Memory;
 
 namespace Jarvis.Shell;
@@ -134,6 +135,20 @@ public interface IScheduleSource
     IReadOnlyList<ScheduleRow> Items();
 
     Task<bool> ActAsync(int reference, string action, CancellationToken cancellationToken = default);
+}
+
+/// <summary>The "Focus" panel's source. The runtime owns the personal agent; the shell reads it and asks for focus and resolve.</summary>
+public interface IAgentSource
+{
+    event Action? Changed;
+
+    event Action<string>? NoticeRaised;
+
+    AgentSnapshotDto? Current();
+
+    Task<bool> SetFocusAsync(string name, CancellationToken cancellationToken = default);
+
+    Task<bool> ResolveLoopAsync(int reference, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Answers "can this command's result go over the chat?": a command that came from the desktop is answered on the desktop.</summary>

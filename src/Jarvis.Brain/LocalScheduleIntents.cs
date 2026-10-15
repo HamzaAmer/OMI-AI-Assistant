@@ -194,6 +194,11 @@ internal static class LocalScheduleIntents
         var task = root.GetProperty("task");
         var title = Str(task, "title");
         var when = Str(task, ar ? "whenAr" : "whenEn");
+        if (Str(root, "project") is { Length: > 0 } project)
+        {
+            title += ar ? $" [مشروع {project}]" : $" [project {project}]";
+        }
+
         var recurring = Str(task, "kind") != "once";
         var command = Str(task, "action") == "command";
         if (ar)

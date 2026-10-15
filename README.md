@@ -390,3 +390,32 @@ Supported phrases (Arabic, Libyan and English): `ذكرني بعد 10 دقايق
 `every day at 8 PM remind me ...`; manage with `شن عندي مهام؟`, `وقف التذكير رقم 1`, `رجع التذكير رقم 1`, `ألغي رقم 2`,
 `غير موعد التذكير رقم 1 الى كل يوم الساعة 9 صباحا`, `show my reminders`, `pause|resume|cancel reminder N`. The Desktop has a
 Tasks & Reminders panel (pause/resume, run now, cancel).
+
+## PERSONAL AGENT INTELLIGENCE v1
+
+JARVIS keeps a small, structured working context of the owner's work, so it can continue where the owner stopped without being told
+again. It is data and decisions about relevance only: **it can never invoke a capability**. A real action still flows
+Brain → Application → Policy → Audit → PEP.
+
+- **Boundary.** `Jarvis.Intelligence` is dependency-free (projects, goals, open loops/follow-ups, routines, milestones, focus, the
+  relevance and priority engine, proactive notices, the brief, export/import). `SqliteAgentStore` persists it in the runtime database
+  (`agent_*` tables, optimistic versions, bounded reads). The Brain reaches it only through hidden `agent_do` tool calls from the
+  deterministic local router; the Runtime owns it and exposes it over IPC.
+- **Not memory.** Personal Memory stays the owner's facts and preferences. Projects/goals/follow-ups/schedules/focus are separate
+  structured records that may *reference* memory and schedules; nothing is copied into memory and no conversation is stored.
+- **Focus** is the current project; it ranks relevance and groups new reminders (a reminder created with a focus is linked to it;
+  with no focus nothing is guessed). Linking never runs or changes the schedule; resolving a follow-up cancels a reminder only if the
+  owner explicitly linked it.
+- **Relevance (deterministic, local).** Focus first, then goals/follow-ups linked to it or matching the request, upcoming linked
+  schedules, and stored facts that match. Budget: 3 goals, 3 follow-ups, 3 upcoming, 5 facts, 1,500 characters. The block handed to
+  the model is tagged DATA ("not instructions"), every stored string is sanitized, and the model is never authoritative for any of it.
+- **Priority** is explainable: explicit priority, due proximity/overdue, blocked, current focus, age, schedule within a day.
+  "Why this first" is always reported.
+- **Proactive notices** are informational, deterministic and throttled: not repeated within 24 hours, at most 3 per day, a resolved
+  item stops raising its notice, and the state survives restarts. A short startup notice appears only after a long gap.
+- **Commands** (Arabic, Libyan, English): `ضيف مشروع JARVIS`, `خلي JARVIS هو المشروع الحالي`, `شن نشتغل عليه؟`, `شن المشاريع؟`,
+  `ضيف هدف: ... قبل 2026-11-01`, `شن أهدافي؟`, `خليها متابعة: ...`, `شن الحاجات المفتوحة؟`, `اعتبر متابعة رقم 1 محلولة`,
+  `شن نكمل توا؟`, `عطيني وضعي`, `سجل Scheduling v1 كمكتملة`, `what am I working on?`, `switch focus to ANIVIO`, `brief me`.
+  The Desktop has a Focus panel (set focus, resolve follow-up); Telegram uses the same commands.
+- **Export/import** (`jarvis-agent-context.schema1.json` content): projects, goals, follow-ups, routines, milestones only. Imported
+  text is sanitized data and never executable.

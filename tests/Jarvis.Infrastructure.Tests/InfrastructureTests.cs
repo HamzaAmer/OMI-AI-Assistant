@@ -40,7 +40,7 @@ public class DependencyDirectionTests
     [Fact]
     public void Infrastructure_adds_no_new_external_packages()
     {
-        var allowed = new[] { "Jarvis.Core", "Jarvis.Application", "Jarvis.Brain", "Jarvis.Memory", "Jarvis.Scheduling" };
+        var allowed = new[] { "Jarvis.Core", "Jarvis.Application", "Jarvis.Brain", "Jarvis.Memory", "Jarvis.Scheduling", "Jarvis.Intelligence" };
         var external = References(typeof(SystemClock).Assembly)
             .Where(n => !allowed.Contains(n) && !n.StartsWith("System.", StringComparison.Ordinal) && n != "netstandard" && n != "mscorlib" && n != "Microsoft.Win32.Primitives" && n != "Microsoft.Data.Sqlite" && n != "Telegram.Bot" && n != "Microsoft.Playwright" && n != "Microsoft.CSharp" && n != "UIAutomationClient" && n != "UIAutomationTypes" && n != "WindowsBase" && n != "PresentationCore" && n != "Microsoft.Windows.SDK.NET");
         Assert.Empty(external);
