@@ -220,7 +220,7 @@ public class FailoverTests
         var reply = await brain.RespondAsync("كبر Spotify");
 
         Assert.True(reply.Failed);
-        Assert.Equal(FailoverLlmClient.AllUnavailableMessage, reply.Text);
+        Assert.Equal(BrainService.ModelUnavailableArabic, reply.Text);
         Assert.Single(rig.Windows.Log, l => l.StartsWith("maximize"));
         Assert.Single(h.Scalars("SELECT attempt_id FROM executions"));
     }
@@ -278,7 +278,7 @@ public class FailoverTests
     [InlineData("groq", 429, LlmFailureKind.Transient)]
     [InlineData("groq", 503, LlmFailureKind.Transient)]
     [InlineData("groq", 401, LlmFailureKind.Permanent)]
-    [InlineData("groq", 400, LlmFailureKind.Permanent)]
+    [InlineData("groq", 400, LlmFailureKind.Rejected)]
     [InlineData("gemini", 429, LlmFailureKind.Transient)]
     [InlineData("gemini", 500, LlmFailureKind.Transient)]
     [InlineData("gemini", 403, LlmFailureKind.Permanent)]

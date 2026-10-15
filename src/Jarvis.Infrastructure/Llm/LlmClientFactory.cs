@@ -11,15 +11,17 @@ public static class LlmClientFactory
     /// </summary>
     public static ILlmClient CreateChain(IReadOnlyList<LlmSettings> chain, Func<LlmSettings, ILlmClient> create, Action<string>? log = null)
     {
+        void Report(LlmCallDiagnostics d) => log?.Invoke(
+            $"LLM {d.Requested}: {d.FailureClass ?? "ok"}{(d.Detail is null ? string.Empty : " [" + d.Detail + "]")}{(d.Fallback is null ? string.Empty : " -> " + d.Fallback)}; answered by {d.Final ?? "none"} in {d.ElapsedMilliseconds} ms");
+
         if (chain.Count == 1)
         {
-            return create(chain[0]);
+            return new DiagnosticLlmClient(chain[0].Provider.ToString().ToLowerInvariant(), create(chain[0]), Report);
         }
 
         return new FailoverLlmClient(
             [.. chain.Select(s => new LlmProviderEntry(s.Provider.ToString().ToLowerInvariant(), create(s)))],
-            diagnostics: d => log?.Invoke(
-                $"LLM {d.Requested}: {d.FailureClass ?? "ok"}{(d.Detail is null ? string.Empty : " [" + d.Detail + "]")}{(d.Fallback is null ? string.Empty : " -> " + d.Fallback)}; answered by {d.Final ?? "none"} in {d.ElapsedMilliseconds} ms"));
+            diagnostics: Report);
     }
 
     public static ILlmClient Create(HttpClient http, LlmSettings settings) => settings.Provider switch

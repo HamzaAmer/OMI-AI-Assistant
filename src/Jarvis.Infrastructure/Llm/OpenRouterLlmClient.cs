@@ -20,7 +20,7 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
     {
-        var body = BuildRequest(messages, tools);
+        var body = LlmRequestGuard.Build(() => BuildRequest(messages, tools));
         for (var attempt = 1; ; attempt++)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -42,11 +42,11 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
             }
             catch (HttpRequestException)
             {
-                throw new LlmException("Could not reach OpenRouter. Check the internet connection and try again.", LlmFailureKind.Transient);
+                throw new LlmException("Could not reach OpenRouter. Check the internet connection and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.NetworkUnavailable };
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new LlmException("OpenRouter took too long to answer. Please try again.", LlmFailureKind.Transient);
+                throw new LlmException("OpenRouter took too long to answer. Please try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.Timeout };
             }
         }
     }
@@ -105,15 +105,19 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
         {
             case 401:
             case 403:
-                throw new LlmException("OpenRouter rejected the API key (invalid or without access). Check OPENROUTER_API_KEY.", LlmFailureKind.Permanent);
+                throw new LlmException("OpenRouter rejected the API key (invalid or without access). Check OPENROUTER_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
             case 402:
-                throw new LlmException("OpenRouter reports insufficient credits for this model.", LlmFailureKind.Permanent);
+                throw new LlmException("OpenRouter reports insufficient credits for this model.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
             case 429:
-                throw new LlmException("OpenRouter is rate limiting requests. Wait a moment and try again.", LlmFailureKind.Transient);
+                throw new LlmException("OpenRouter is rate limiting requests. Wait a moment and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited };
             case >= 500:
-                throw new LlmException("OpenRouter had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString() };
+                throw new LlmException("OpenRouter had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString(), Category = LlmFailureCategory.ProviderUnavailable };
             case >= 400:
-                throw new LlmException("OpenRouter rejected the request.", LlmFailureKind.Permanent) { Detail = $"{(int)status}{ErrorDetail(body)}" };
+                throw new LlmException("OpenRouter rejected the request.", LlmFailureKind.Rejected)
+                {
+                    Detail = $"{(int)status}{ErrorDetail(body)}",
+                    Category = (int)status is 404 or 410 ? LlmFailureCategory.ModelUnavailable : LlmFailureCategory.RequestRejected,
+                };
         }
 
         JsonDocument document;

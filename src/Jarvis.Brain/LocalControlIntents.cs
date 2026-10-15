@@ -306,7 +306,7 @@ public static class LocalControlIntents
     private static readonly HashSet<string> Leads = new(StringComparer.Ordinal)
     {
         "شن", "شنو", "ايش", "وش", "ما", "هل", "اعرض", "وريني", "شوف", "list", "show", "what", "which", "is", "whats", "what's", "how", "are", "do",
-        "جرب", "اختبر", "test", "check", "am",
+        "جرب", "اختبر", "test", "check", "am", "my",
     };
 
     private static readonly HashSet<string> TestVerbs = new(StringComparer.Ordinal) { "جرب", "اختبر", "test", "check" };
@@ -320,7 +320,7 @@ public static class LocalControlIntents
     };
 
     private static readonly Regex StatusRx = new(
-        @"^(?:هل )?(?:ال)?(?:نت|انترنت|شبكه|internet|network) (?:شغال|شغاله|يعمل|متصل|موجود|working|connected|on|up)$|^هل عندي (?:ال)?(?:نت|انترنت)$|^(?:(?:شن|شنو|ايش|وش|ما)(?: هي| هو)? )?حاله (?:ال)?(?:نت|انترنت|شبكه)$|^is (?:the )?(?:internet|network|connection) (?:working|connected|up|on)$|^(?:internet|network) status$",
+        @"^(?:هل )?(?:ال)?(?:نت|انترنت|شبكه|internet|network) (?:شغال|شغاله|يعمل|متصل|موجود|working|connected|on|up)$|^هل عندي (?:ال)?(?:نت|انترنت)$|^هل (?:في|فيه|فيها) (?:ال)?(?:نت|انترنت)$|^(?:do i have|am i (?:connected to|on)) (?:the )?(?:internet|net)$|^am i online$|^(?:(?:شن|شنو|ايش|وش|ما)(?: هي| هو)? )?حاله (?:ال)?(?:نت|انترنت|شبكه)$|^is (?:the )?(?:internet|network|connection) (?:working|connected|up|on)$|^(?:internet|network) status$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     // The static Regex cache holds only a few patterns; these topic patterns are built once and kept (interpreted, no JIT cost).
@@ -391,7 +391,8 @@ public static class LocalControlIntents
         }
 
         // Displays.
-        if (Has(@"شاشات|شاشه|monitors?|displays?|مونيتور|ديسبلاي|ريزلوشن|resolution|معدل تحديث|refresh|دقه"))
+        // "ضي الشاشة" / "سطوع الشاشة" is the brightness control, not the display list.
+        if (Has(@"شاشات|شاشه|monitors?|displays?|مونيتور|ديسبلاي|ريزلوشن|resolution|معدل تحديث|refresh|دقه") && !Has(@"ضي|ضيا|ضوء|سطوع|اضاءه|brightness"))
         {
             return new LocalIntent("display.status", "display_status", "{}", r => SayDisplay(r, arabic));
         }
@@ -618,9 +619,9 @@ public static class LocalControlIntents
             ar => Media("media.pause", "pause", ar));
         Add($"(?:play|resume(?: the)?(?: {Thing})?|continue(?: the)? {Thing}|play(?: the)? {Thing}|كمل {Thing}|شغل {Thing}|كمل التشغيل)",
             ar => Media("media.play", "play", ar));
-        Add(@"(?:next|next (?:song|track)|skip|skip(?: the)? (?:song|track)|(?:ال)?اغنيه (?:التاليه|الجايه)|التالي|غير الاغنيه)",
+        Add(@"(?:next|next (?:song|track)|skip|skip(?: the)? (?:song|track)|(?:ال)?اغنيه (?:ال)?(?:التاليه|الجايه|اللي بعدها|الي بعدها)|(?:اللي|الي) بعدها|التالي|غير الاغنيه)",
             ar => Media("media.next", "next", ar));
-        Add(@"(?:previous|previous (?:song|track)|go back(?: a| one)? (?:song|track)|(?:ال)?اغنيه السابقه|السابق|رجع الاغنيه)",
+        Add(@"(?:previous|previous (?:song|track)|go back(?: a| one)? (?:song|track)|(?:ال)?اغنيه (?:ال)?(?:السابقه|اللي قبلها|الي قبلها)|(?:اللي|الي) قبلها|السابق|رجع الاغنيه)",
             ar => Media("media.previous", "previous", ar));
         Add(@"(?:what'?s playing|what is playing|whats playing|what song is this|now playing|(?:شن|شنو|ايش|وش) (?:ال)?(?:يشتغل|اغنيه (?:الي )?(?:تشتغل|شغاله)))",
             ar => new LocalIntent("media.status", "media_status", "{}", r => SayMedia(r, ar)));

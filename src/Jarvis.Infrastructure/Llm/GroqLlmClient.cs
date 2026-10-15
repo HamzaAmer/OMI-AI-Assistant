@@ -22,7 +22,7 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
     {
-        var body = BuildRequest(messages, tools);
+        var body = LlmRequestGuard.Build(() => BuildRequest(messages, tools));
         for (var attempt = 1; ; attempt++)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -58,11 +58,11 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
             }
             catch (HttpRequestException)
             {
-                throw new LlmException("Could not reach Groq. Check the internet connection and try again.", LlmFailureKind.Transient);
+                throw new LlmException("Could not reach Groq. Check the internet connection and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.NetworkUnavailable };
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new LlmException("Groq took too long to answer. Please try again.", LlmFailureKind.Transient);
+                throw new LlmException("Groq took too long to answer. Please try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.Timeout };
             }
         }
     }
@@ -121,19 +121,25 @@ public sealed class GroqLlmClient(HttpClient http, LlmSettings settings, TimeSpa
         {
             case 401:
             case 403:
-                throw new LlmException("Groq rejected the API key (invalid or without access). Check GROQ_API_KEY.", LlmFailureKind.Permanent);
+                throw new LlmException("Groq rejected the API key (invalid or without access). Check GROQ_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
             case 429:
-                throw new LlmException("Groq is rate limiting requests or the quota is used up. Wait a moment and try again.", LlmFailureKind.Transient);
+                throw new LlmException("Groq is rate limiting requests or the quota is used up. Wait a moment and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited };
             case >= 500:
-                throw new LlmException("Groq had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString() };
+                throw new LlmException("Groq had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString(), Category = LlmFailureCategory.ProviderUnavailable };
             case >= 400:
                 if (body.Contains("tool_use_failed", StringComparison.Ordinal))
                 {
                     // The model produced a tool call Groq could not parse. Nothing was executed; asking again is the remedy.
-                    throw new LlmException("The model produced a malformed tool call. Nothing was done; please try again.", LlmFailureKind.Protocol);
+                    throw new LlmException("The model produced a malformed tool call. Nothing was done; please try again.", LlmFailureKind.Protocol) { Category = LlmFailureCategory.MalformedResponse };
                 }
 
-                throw new LlmException("Groq rejected the request.", LlmFailureKind.Permanent) { Detail = $"{(int)status}{ErrorDetail(body, apiKey)}" };
+                // The key and the service are fine; this one request was refused (a model Groq does not offer, a payload it dislikes).
+                // Another provider may well answer it, so this is a fallback case, not a terminal one.
+                throw new LlmException("Groq rejected the request.", LlmFailureKind.Rejected)
+                {
+                    Detail = $"{(int)status}{ErrorDetail(body, apiKey)}",
+                    Category = (int)status is 404 or 410 ? LlmFailureCategory.ModelUnavailable : LlmFailureCategory.RequestRejected,
+                };
         }
 
         JsonDocument document;

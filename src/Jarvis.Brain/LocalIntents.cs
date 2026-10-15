@@ -27,6 +27,12 @@ public sealed record LocalIntent(string Name, string Tool, string ArgumentsJson,
 
     /// <summary>True when "nothing found" is a complete, successful answer (a lookup that came back empty), not a failure.</summary>
     public bool EmptyIsAnAnswer { get; init; }
+
+    /// <summary>
+    /// A complete local answer that needs no tool at all (a refused or malformed value). Nothing is executed, so nothing can change;
+    /// the model is not asked, because the command was understood and only its value is unusable.
+    /// </summary>
+    public string? DirectAnswer { get; init; }
 }
 
 public interface ILocalIntentRouter
@@ -46,7 +52,8 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
     public const int MaxUtteranceLength = 100;
 
     private const string Volume = "(?:ال)?(?:صوت|فوليوم|volume|sound)";
-    private const string Brightness = "(?:ال)?(?:سطوع|اضاءه|ضوء|brightness)";
+    // "ضي" and "ضيا" are the Libyan/Levantine words for light; "ضي الشاشة" / "ضوء الشاشة" / "سطوع الشاشة" all mean the same control.
+    private const string Brightness = "(?:(?:ال)?(?:سطوع|اضاءه|ضوء|ضي|ضيا)(?: (?:ال)?(?:شاشه|جهاز))?|(?:(?:the )?(?:screen|display) )?brightness(?: of (?:the )?(?:screen|display))?)";
     private const string Battery = "(?:ال)?(?:بطاريه|battery)";
     private const string Wifi = "(?:ال)?(?:واي ?فاي|وايفاي|wi-?fi|wi fi)";
     private const string Bluetooth = "(?:ال)?(?:بلوتوث|بلوتوس|bluetooth)";
@@ -83,7 +90,7 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
         string folderGroup = "(?<folder>" + string.Join("|", Folders.OrderByDescending(f => f.Length).Select(Regex.Escape)) + ")";
 
         // ---- reads
-        Add($@"(?:(?:شن|شنو|ايش|ما|ما هو|ما هي|كم|قديش|كام)(?: هو| هي)?(?: مستوي)? {Volume}{Now}|{Volume} (?:كم|قديش|كام){Now}|مستوي {Volume}{Now}|(?:what is|what s|whats|show|check|get|tell me)(?: me)?(?: the)?(?: current)?(?: master)? {Volume}(?: level)?{Now}|how loud(?: is it)?|current volume|volume level|volume)",
+        Add($@"(?:(?:شن|شنو|ايش|ما|ما هو|ما هي|كم|قديش|كام)(?: هو| هي)?(?: مستوي| نسبه)? {Volume}{Now}|{Volume} (?:كم|قديش|كام){Now}|مستوي {Volume}{Now}|(?:what is|what s|whats|show|check|get|tell me)(?: me)?(?: the)?(?: current)?(?: master)? {Volume}(?: level)?{Now}|how loud(?: is it)?|current volume|volume level|volume)",
             (_, ar) => Read("volume.read", ar, Say.Volume));
         Add($@"(?:(?:هل )?{Volume} (?:مكتوم|مكتم|مكتومه){Now}|is (?:the )?(?:sound|volume) muted|is it muted|am i muted)",
             (_, ar) => Read("volume.muted", ar, Say.Muted));
@@ -93,7 +100,7 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             (_, ar) => Read("battery.read", ar, Say.Battery));
         Add(@"(?:(?:هل )?(?:الجهاز|اللابتوب|الكمبيوتر|الحاسوب) ?(?:يشحن|بيشحن|موصول بالشاحن|موصول|علي الشاحن)|(?:هل )?(?:يشحن|بيشحن|الشاحن موصول|موصول بالشاحن)|is (?:it|the (?:laptop|pc|computer)) (?:charging|plugged in)|charging(?: status)?)",
             (_, ar) => Read("battery.charging", ar, Say.Charging));
-        Add($@"(?:(?:هل )?{Wifi}(?: شغال| شغاله| مفعل| يعمل| متصل| شغال ولا لا)?{Now}|(?:شن|ايش|ما) حاله {Wifi}|(?:is )?(?:the )?wi-?fi(?: on| connected| working| enabled| status)?|wi-?fi status)",
+        Add($@"(?:(?:هل )?{Wifi}(?: شغال| شغاله| مفعل| يعمل| متصل| شغال ولا لا)?{Now}|(?:شن|ايش|ما) حاله {Wifi}|(?:شن|ايش|وش) {Wifi}{Now}|(?:is )?(?:the )?wi-?fi(?: on| connected| working| enabled| status)?|wi-?fi status)",
             (_, ar) => Read("wifi.read", ar, Say.Wifi));
         Add($@"(?:(?:هل )?{Bluetooth}(?: شغال| شغاله| مفعل| يعمل| متصل)?{Now}|(?:شن|ايش|ما) حاله {Bluetooth}|(?:is )?(?:the )?bluetooth(?: on| connected| working| enabled| status)?|bluetooth status)",
             (_, ar) => Read("bluetooth.read", ar, Say.Bluetooth));
@@ -114,11 +121,11 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
         Add($@"(?:(?:فك|الغ[اي]|الغاء) (?:ال)?كتم(?: {Volume})?|unmute(?: the)?(?: {Volume})?)",
             (_, ar) => Change("volume.unmute", "set_volume", "{\"mute\":\"unmute\"}", ar, Say.VolumeSet));
         Add($@"(?:(?:خلي|خلى|خليه|اجعل|ضبط|ظبط|حط)(?: لي)? {Brightness}(?: على| الي| ل| علي)? {Number}|{Brightness} {Number}|(?:set|make|put|change)(?: the)?(?: screen)? {Brightness}(?: level)?(?: to| at)? {Number}|{Brightness} (?:to|at) {Number})",
-            (m, ar) => Percent(m) is { } p ? Change("brightness.set", "set_brightness", $"{{\"percent\":{p}}}", ar, Say.BrightnessSet) : null);
+            (m, ar) => Percent(m) is { } p ? Change("brightness.set", "set_brightness", $"{{\"percent\":{p}}}", ar, Say.BrightnessSet) : BadPercent(m, ar));
         Add($@"(?:(?:زيد|زود|ارفع|علي|علّي)(?: لي)? {Brightness}(?: ب| بمقدار)? ?(?:{Number})?|(?:increase|raise|turn up|up)(?: the)? {Brightness}(?: by)? ?(?:{Number})?|brighter)",
-            (m, ar) => Change("brightness.up", "set_brightness", $"{{\"change\":{Amount(m, 10)}}}", ar, Say.BrightnessSet));
+            (m, ar) => BadPercent(m, ar, allowZero: false) ?? Change("brightness.up", "set_brightness", $"{{\"change\":{Amount(m, 10)}}}", ar, Say.BrightnessSet));
         Add($@"(?:(?:نقص|وطي|وطى|اخفض|خفض|قلل|نزل)(?: لي)? {Brightness}(?: ب| بمقدار)? ?(?:{Number})?|(?:decrease|lower|reduce|turn down|down|dim)(?: the)? {Brightness}(?: by)? ?(?:{Number})?|dimmer)",
-            (m, ar) => Change("brightness.down", "set_brightness", $"{{\"change\":{-Amount(m, 10)}}}", ar, Say.BrightnessSet));
+            (m, ar) => BadPercent(m, ar, allowZero: false) ?? Change("brightness.down", "set_brightness", $"{{\"change\":{-Amount(m, 10)}}}", ar, Say.BrightnessSet));
 
         // ---- known folders (before applications, so "open Downloads" is never a program name)
         Add($@"(?:(?:افتح|فتح|open|show me|go to)(?: لي)?(?: ال)?(?: مجلد| folder)? {folderGroup}(?: folder)?)",
@@ -137,6 +144,30 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             (m, ar) => Window(m, "minimize_window", "window.minimize", ar));
         Add($@"(?:(?:ركز علي|ركز على|وريني|اظهر|اعرض)(?: لي)? {Name}|(?:focus on|switch to|bring up|bring to front)(?: the)? {Name})",
             (m, ar) => Window(m, "focus_window", "window.focus", ar));
+
+        // ---- screenshot (the existing take_screenshot capability; delivered to Telegram by its own safe flow when asked from there)
+        const string Shot = "(?:سكرين ?شوت|سكرينشوت|سكرين شات|screen ?shot|screen capture|لقطه (?:ال)?شاشه)";
+        const string ScreenPhoto = "(?:صوره (?:لل|ل|ال)?شاشه)";
+        Add($@"(?:(?:خذ|خد|اعمل|سوي|التقط|عطيني)(?: لي| لى)? (?:ال)?(?:{Shot}|{ScreenPhoto})|(?:صور|صورلي|صوري)(?: لي)? (?:ال)?شاشه|(?:ابعت|ابعتلي|ابعتي|ارسل|ارسلي|هات|هاتلي)(?: لي)? (?:ال)?(?:{Shot}|{ScreenPhoto})(?: (?:لل|ل|ال)?شاشه)?|(?:take|capture|grab|get)(?: me)?(?: a| the)? (?:{Shot}|screen|display)|(?:send|give)(?: me)?(?: a| the)? {Shot}(?: of (?:my|the) (?:screen|display))?|{Shot} (?:of )?(?:my|the) (?:screen|display))",
+            (_, ar) => new LocalIntent("screenshot", "take_screenshot", "{}", r => Say.Screenshot(r, ar)));
+
+        // ---- power (the existing power_action capability; it still goes through policy, audit and the owner's approval)
+        const string Machine = "(?:(?:ال)?(?:كمبيوتر|كومبيوتر|حاسوب|حاسب|جهاز|لابتوب|لاب توب|pc|computer|laptop)|(?:this|my|the) (?:pc|computer|laptop|machine))";
+        Add($@"(?:(?:طفي|اطفي|اطفاء|شات ?داون|ايقاف تشغيل|اوقف تشغيل) {Machine}|(?:shut ?down|shut off|turn off|power off) {Machine})",
+            (_, ar) => Power("shutdown", ar));
+        Add($@"(?:(?:اعد تشغيل|اعاده تشغيل|ريستارت|ري ستارت|ريبوت|اعمل ريستارت (?:ل)?|اعمل ريبوت (?:ل)?|سوي ريستارت (?:ل)?) ?{Machine}|(?:restart|reboot) {Machine})",
+            (_, ar) => Power("restart", ar));
+        Add($@"(?:(?:حط|حطه|ضع|خلي|نيم) {Machine} (?:سليب|علي (?:ال)?سليب|في (?:ال)?(?:سليب|نوم)|ينام|نايم)|(?:سليب|نيم) {Machine}|put {Machine} (?:to sleep|in(?:to)? sleep(?: mode)?)|(?:sleep|suspend) {Machine}|make {Machine} sleep)",
+            (_, ar) => Power("sleep", ar));
+        Add($@"(?:(?:اقفل|قفل|لوك) {Machine}|lock {Machine})",
+            (_, ar) => Power("lock", ar));
+
+        // ---- clearly unsupported local operations: a plain local answer instead of sending nonsense to a model (nothing is executed)
+        Add(@"(?:(?:ابعت|ابعتلي|ارسل|ارسلي)(?: لي)? .*(?:واتساب|واتس اب|whatsapp|ايميل|email|sms|رساله نصيه)(?: .*)?|send (?:an? )?(?:whatsapp|email|e-mail|sms|text message)(?: .*)?)",
+            (_, ar) => new LocalIntent("unsupported.messaging", "get_system_controls", "{}", _ => string.Empty)
+            {
+                DirectAnswer = ar ? "الأمر هذا مش مدعوم محلياً حالياً." : "That isn't supported locally yet.",
+            });
 
         _rules = rules;
     }
@@ -361,6 +392,25 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
     private static int? Percent(Match match) => Numbers(match) is { Count: > 0 } n && n[0] is >= 0 and <= 100 ? n[0] : null;
 
     private static int Amount(Match match, int fallback) => Numbers(match) is { Count: > 0 } n && n[0] is >= 1 and <= 100 ? n[0] : fallback;
+
+    // A number that is not a percentage (0, 150) is refused here with a plain local sentence: nothing is changed and nothing is guessed.
+    private static LocalIntent? BadPercent(Match match, bool ar, bool allowZero = true)
+    {
+        if (Numbers(match) is not { Count: > 0 } n || n[0] <= 100 && (allowZero || n[0] >= 1))
+        {
+            return null;
+        }
+
+        return new LocalIntent("brightness.invalid", "get_system_controls", "{}", _ => string.Empty)
+        {
+            DirectAnswer = ar
+                ? "النسبة لازم تكون بين 0 و100. مثلاً: نقص السطوع 15%."
+                : "The percentage must be between 0 and 100, for example: decrease brightness by 15%.",
+        };
+    }
+
+    private static LocalIntent Power(string action, bool ar) =>
+        new("power." + action, "power_action", $"{{\"action\":\"{action}\"}}", result => Say.Done(result, ar, action));
 
     private static LocalIntent Read(string name, bool ar, Func<ToolResult, bool, string> respond) =>
         new(name, "get_system_controls", "{}", result => respond(result, ar));
@@ -650,6 +700,19 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             var name = root.TryGetProperty("application", out var app) && app.GetString() is { Length: > 0 } real ? real : asked;
             var running = root.TryGetProperty("running", out var r) && r.ValueKind == JsonValueKind.True;
             return ar ? (running ? $"{name} شغال." : $"{name} مش شغال.") : (running ? $"{name} is running." : $"{name} is not running.");
+        }
+
+        public static string Screenshot(ToolResult result, bool ar)
+        {
+            if (!result.Success)
+            {
+                return Error(result, ar);
+            }
+
+            var delivered = Root(result) is { } root && root.TryGetProperty("delivered", out var d) && d.ValueKind == JsonValueKind.True;
+            return ar
+                ? delivered ? "بعتلك لقطة الشاشة." : "تم أخذ لقطة الشاشة وحفظتها."
+                : delivered ? "Sent you the screenshot." : "Took the screenshot and saved it.";
         }
 
         public static string Done(ToolResult result, bool ar, string asked) =>

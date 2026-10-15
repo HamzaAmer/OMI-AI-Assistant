@@ -13,8 +13,8 @@ public sealed record LlmCallDiagnostics(string Requested, string? FailureClass, 
 /// One <see cref="ILlmClient"/> for the Brain that is really an ordered chain of providers. Failover is decided per call, never per
 /// process: a call that finds a provider rate limited, down or slow asks the next provider, and the next call starts from the first
 /// provider again. It only ever repeats an inference that produced nothing: the Brain acts on a response only after receiving it whole,
-/// so a failed call has executed nothing and asking another provider cannot repeat a side effect. Configuration failures (a bad key, a
-/// rejected request) are never hidden by a fallback.
+/// so a failed call has executed nothing and asking another provider cannot repeat a side effect. Configuration failures (a bad key, a request JARVIS could
+/// not build) are never hidden by a fallback; a provider merely refusing one request is not one of them.
 ///
 /// To avoid a storm when a provider is throttled, each provider also has a small concurrency bound and, after a transient failure, a
 /// short rest during which calls skip it instead of failing on it one by one.
@@ -120,17 +120,25 @@ public sealed class FailoverLlmClient : ILlmClient
                 detail ??= "provider budget exceeded";
                 fallback = i + 1 < _chain.Count ? _chain[i + 1].Name : fallback;
             }
-            catch (LlmException failure) when (failure.Kind is LlmFailureKind.Transient or LlmFailureKind.Protocol)
+            catch (LlmException failure) when (failure.Kind is LlmFailureKind.Transient or LlmFailureKind.Protocol or LlmFailureKind.Rejected)
             {
-                // Nothing was executed for this call, so another provider may try. A transient failure also lets the provider rest briefly.
+                // Nothing was executed for this call, so another provider may try. A transient failure also lets the provider rest briefly;
+                // a provider that merely refused this one request is not set aside (it is healthy for the next, different request).
                 if (failure.Kind == LlmFailureKind.Transient)
                 {
                     Rest(provider.Name);
                 }
 
-                firstFailure ??= failure.Kind.ToString().ToLowerInvariant();
+                firstFailure ??= ClassOf(failure);
                 detail ??= failure.Detail;
                 fallback = i + 1 < _chain.Count ? _chain[i + 1].Name : fallback;
+            }
+            catch (LlmException failure)
+            {
+                // A failure no other provider can fix (a bad key, a request JARVIS could not build): the chain stops, the cause is logged
+                // by category, and the Brain answers with its own provider-neutral sentence.
+                Report(new LlmCallDiagnostics(_chain[0].Name, ClassOf(failure), null, null, clock.ElapsedMilliseconds, $"{provider.Name}: {failure.Detail}"));
+                throw;
             }
             finally
             {
@@ -142,8 +150,12 @@ public sealed class FailoverLlmClient : ILlmClient
         }
 
         Report(new LlmCallDiagnostics(_chain[0].Name, firstFailure ?? "unavailable", fallback, null, clock.ElapsedMilliseconds, detail));
-        throw new LlmException(AllUnavailableMessage, LlmFailureKind.Transient);
+        throw new LlmException(AllUnavailableMessage, LlmFailureKind.Transient) { Category = LlmFailureCategory.ProviderUnavailable };
     }
+
+    /// <summary>The sanitized class name for diagnostics: the structured category when the adapter set one, else the failure kind.</summary>
+    public static string ClassOf(LlmException failure) =>
+        failure.Category != LlmFailureCategory.Unknown ? failure.Category.ToString() : failure.Kind.ToString().ToLowerInvariant();
 
     private bool IsResting(string provider)
     {

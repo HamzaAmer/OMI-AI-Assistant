@@ -129,6 +129,9 @@ internal sealed class RuntimeFixture : IAsyncDisposable
     /// <summary>The personal agent of this runtime when it was started with scheduling (same database, a manual clock).</summary>
     public PersonalAgent? Agent { get; set; }
 
+    /// <summary>The scripted text provider of this runtime (its recorded user texts prove whether a command ever reached a model).</summary>
+    public RoutedLlm Llm { get; private set; } = null!;
+
     public static RuntimeFixture Create(string? directory = null)
     {
         var dir = directory ?? Path.Combine(Path.GetTempPath(), "jarvis-rt-" + Guid.NewGuid().ToString("N")[..8]);
@@ -175,6 +178,7 @@ internal sealed class RuntimeFixture : IAsyncDisposable
                 _ => "Working"),
         ]);
         var llm = new RoutedLlm(plan ?? (_ => null), text => answer ?? "from model: " + text, fail);
+        Llm = llm;
         var scheduler = new CommandScheduler(6);
         var brain = new BrainService(llm, Registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
         Memory = PersonalMemoryModule.Attach(Registry, brain, DatabasePath, new KeyedProtector(0x33));
@@ -323,7 +327,8 @@ public class AlwaysOnRuntimeTests
         Assert.Equal("مشروعك الرئيسي هو JARVIS.", f.LastTelegramText);
 
         var (core, _) = await f.OpenDesktopAsync();
-        await ShellRig.Until(() => core.Conversation.Count >= 2);
+        // The replay arrives in order over the pipe: wait for the exact entry, not for "some" history (a count is racy under load).
+        await ShellRig.Until(() => core.Conversation.Any(c => c.Reply == "مشروعك الرئيسي هو JARVIS." && c.Origin == CommandOrigin.Telegram));
         Assert.Contains(core.Conversation, c => c.Reply == "مشروعك الرئيسي هو JARVIS." && c.Origin == CommandOrigin.Telegram);
         Assert.Equal("JARVIS", core.MemoryGroups.SelectMany(g => g.Items).Single().Value);
     }

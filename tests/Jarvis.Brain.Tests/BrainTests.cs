@@ -235,7 +235,8 @@ public class BrainTests
         var before = brain.History.Count;
         var failed = await brain.RespondAsync("first");
         Assert.True(failed.Failed);
-        Assert.Equal("rate limited", failed.Text);
+        Assert.Equal(BrainService.ModelUnavailableEnglish, failed.Text);
+        Assert.DoesNotContain("rate limited", failed.Text);
         Assert.Equal(before, brain.History.Count);
         var ok = await brain.RespondAsync("second");
         Assert.Equal("back", ok.Text);

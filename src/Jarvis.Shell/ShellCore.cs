@@ -520,7 +520,8 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
     public const string FriendlyDoneButUnavailable =
         "The action was carried out, but I could not finish the reply (AI provider temporarily unavailable) · تم تنفيذ الإجراء لكن تعذّر إكمال الرد.";
 
-    public const string FriendlyUnavailable = "AI provider temporarily unavailable · الاتصال بخدمة الذكاء الاصطناعي غير متاح حالياً.";
+    // The same two sentences the Brain gives Telegram: one neutral message for a failed model call on every surface.
+    public const string FriendlyUnavailable = BrainService.ModelUnavailableEnglish + " · " + BrainService.ModelUnavailableArabic;
 
     /// <summary>A shell quick action (focus, minimize, maximize, open folder, reveal). Low-risk tools only; anything else is refused.</summary>
     public async Task<bool> RunQuickActionAsync(string tool, string argumentsJson, CancellationToken cancellationToken = default)

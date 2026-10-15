@@ -168,5 +168,5 @@ public sealed class UnavailableLlm : ILlmClient
 {
     public Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default) =>
-        throw new LlmException("No AI provider is configured.");
+        throw new LlmException("No AI provider is configured.") { Category = LlmFailureCategory.ConfigurationMissing };
 }

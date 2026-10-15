@@ -10,7 +10,7 @@ namespace Jarvis.Brain;
 /// </summary>
 internal static class LocalScheduleIntents
 {
-    private const string Noun = @"(?:ال)?(?:تذكير(?:ه|ات)?|مهمه|مهام|موعد|مواعيد|reminders?|tasks?|schedules?)";
+    private const string Noun = @"(?:ال)?(?:تذكير(?:ه|ات)?|مهمه|مهام|موعد|مواعيد|مهامي|تذكيراتي|مواعيدي|reminders?|tasks?|schedules?)";
     private const string NumberPart = @"(?:(?:رقم|number|no|#)\s*)?(?<n>\d{1,5})";
 
     private static readonly Regex ListPattern = new(

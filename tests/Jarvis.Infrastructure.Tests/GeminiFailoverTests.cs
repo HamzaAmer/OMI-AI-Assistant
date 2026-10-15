@@ -256,7 +256,7 @@ public class GeminiFailoverTests
         {
             await rig.Transport.HandleAsync(TelegramRig.Text("كبره"), default);
             var text = rig.Api.Messages[^1].Text;
-            Assert.Contains(FailoverLlmClient.AllUnavailableMessage, text);
+            Assert.Contains(BrainService.ModelUnavailableArabic, text);
             Assert.DoesNotContain("Gemini", text);
             Assert.DoesNotContain("400", text);
             Assert.DoesNotContain("thought_signature", text);

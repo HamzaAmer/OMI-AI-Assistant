@@ -31,7 +31,7 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
     {
-        var body = BuildRequest(messages, tools, _signatures);
+        var body = LlmRequestGuard.Build(() => BuildRequest(messages, tools, _signatures));
         var url = $"{settings.BaseUrl.TrimEnd('/')}/models/{Uri.EscapeDataString(settings.Model)}:generateContent";
         for (var attempt = 1; ; attempt++)
         {
@@ -68,11 +68,11 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
             }
             catch (HttpRequestException)
             {
-                throw new LlmException("Could not reach Gemini. Check the internet connection and try again.", LlmFailureKind.Transient);
+                throw new LlmException("Could not reach Gemini. Check the internet connection and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.NetworkUnavailable };
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new LlmException("Gemini took too long to answer. Please try again.", LlmFailureKind.Transient);
+                throw new LlmException("Gemini took too long to answer. Please try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.Timeout };
             }
         }
     }
@@ -232,25 +232,29 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
         {
             case 401:
             case 403:
-                throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent);
+                throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
             case 429:
-                throw new LlmException("Gemini is rate limiting requests or the free quota is used up. Wait a moment and try again.", LlmFailureKind.Transient);
+                throw new LlmException("Gemini is rate limiting requests or the free quota is used up. Wait a moment and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited };
             case >= 500:
-                throw new LlmException("Gemini had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString() };
+                throw new LlmException("Gemini had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString(), Category = LlmFailureCategory.ProviderUnavailable };
             case >= 400:
                 if (body.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) || body.Contains("API_KEY_INVALID", StringComparison.Ordinal))
                 {
-                    throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent);
+                    throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
                 }
 
                 // A conversation or tool-call format problem is the adapter's, not the owner's configuration: another provider may answer.
                 if (body.Contains("thought_signature", StringComparison.OrdinalIgnoreCase) || body.Contains("thoughtSignature", StringComparison.Ordinal)
                     || body.Contains("function call", StringComparison.OrdinalIgnoreCase) || body.Contains("function response", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new LlmException("Gemini could not continue that tool conversation.", LlmFailureKind.Protocol) { Detail = $"{(int)status}{ErrorDetail(body, apiKey)}" };
+                    throw new LlmException("Gemini could not continue that tool conversation.", LlmFailureKind.Protocol) { Detail = $"{(int)status}{ErrorDetail(body, apiKey)}", Category = LlmFailureCategory.RequestRejected };
                 }
 
-                throw new LlmException("Gemini rejected the request.", LlmFailureKind.Permanent) { Detail = $"{(int)status}{ErrorDetail(body, apiKey)}" };
+                throw new LlmException("Gemini rejected the request.", LlmFailureKind.Rejected)
+                {
+                    Detail = $"{(int)status}{ErrorDetail(body, apiKey)}",
+                    Category = (int)status is 404 or 410 ? LlmFailureCategory.ModelUnavailable : LlmFailureCategory.RequestRejected,
+                };
         }
 
         JsonDocument document;

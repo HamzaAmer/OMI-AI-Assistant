@@ -36,12 +36,47 @@ public enum LlmFailureKind
 
     /// <summary>The provider answered but with nothing usable (malformed tool call, empty answer). Nothing was executed.</summary>
     Protocol,
+
+    /// <summary>
+    /// The provider refused this one request while its credentials and service are fine (a 4xx that is not about the key or the rate):
+    /// the same valid request may well succeed on another provider, so the chain continues.
+    /// </summary>
+    Rejected,
 }
 
-/// <summary>A recoverable LLM failure with a message safe to show the user (it never contains secrets).</summary>
+/// <summary>
+/// Why a model call failed, decided from HTTP status and transport state at the adapter, never from wording. Fallback policy and
+/// diagnostics use this; the owner never sees it. Names are provider-neutral.
+/// </summary>
+public enum LlmFailureCategory
+{
+    Unknown,
+    AuthenticationFailed,
+    ConfigurationMissing,
+    RateLimited,
+    NetworkUnavailable,
+    Timeout,
+    ProviderUnavailable,
+    ModelUnavailable,
+    RequestRejected,
+
+    /// <summary>JARVIS itself could not build a valid request for the provider. Sending it elsewhere would only repeat the defect.</summary>
+    InvalidAdapterRequest,
+    ContentPolicyRejected,
+    MalformedResponse,
+    Cancelled,
+}
+
+/// <summary>
+/// A recoverable LLM failure. Its message is for engineering diagnostics only: provider-specific wording (a provider name, a key
+/// variable) must never be forwarded to the owner, so the Brain answers with its own provider-neutral sentence.
+/// </summary>
 public sealed class LlmException(string message, LlmFailureKind kind = LlmFailureKind.Unknown) : Exception(message)
 {
     public LlmFailureKind Kind { get; } = kind;
+
+    /// <summary>The structured reason (for fallback decisions and sanitized diagnostics). Never shown to the owner.</summary>
+    public LlmFailureCategory Category { get; init; }
 
     /// <summary>Sanitized provider detail for internal diagnostics only. It is never part of <see cref="Exception.Message"/>, which may reach the owner.</summary>
     public string? Detail { get; init; }

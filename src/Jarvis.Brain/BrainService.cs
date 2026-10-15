@@ -35,6 +35,27 @@ public sealed class BrainService
 {
     public const int DefaultMaxToolSteps = 8;
 
+    /// <summary>
+    /// What the owner is told when no model could answer. It names no provider and carries no provider text: the cause (a category, a
+    /// status) goes to the sanitized diagnostics only.
+    /// </summary>
+    public const string ModelUnavailableArabic = "خدمة الذكاء الاصطناعي غير متاحة حالياً. جرب مرة ثانية بعد شوية.";
+
+    public const string ModelUnavailableEnglish = "The AI service is unavailable right now. Please try again in a moment.";
+
+    public const string ModelNotConfiguredArabic = "ما فيش مزوّد ذكاء اصطناعي مضبوط. الأوامر المحلية لسه شغالة.";
+
+    public const string ModelNotConfiguredEnglish = "No AI provider is configured. Local commands still work.";
+
+    /// <summary>The provider-neutral sentence for a failed model call, in the language the owner wrote.</summary>
+    public static string OwnerMessageFor(LlmException failure, string? request)
+    {
+        var arabic = request?.Any(c => c is >= '؀' and <= 'ۿ') == true;
+        return failure.Category == LlmFailureCategory.ConfigurationMissing
+            ? (arabic ? ModelNotConfiguredArabic : ModelNotConfiguredEnglish)
+            : (arabic ? ModelUnavailableArabic : ModelUnavailableEnglish);
+    }
+
     /// <summary>The line shown for one step of a batch when the model could not be reached.</summary>
     public const string StepUnavailable = "AI provider temporarily unavailable · الاتصال بخدمة الذكاء الاصطناعي غير متاح حالياً.";
 
@@ -192,6 +213,11 @@ public sealed class BrainService
         // the tool refused before changing anything (unknown or ambiguous name), so the model gets the text and can ask the owner.
         async Task<(string Answer, bool Success)?> RunLocalAsync(LocalIntent intent)
         {
+            if (intent.DirectAnswer is { } direct)
+            {
+                return (direct, false);
+            }
+
             if (_registry.Validate(new ToolCall("local", intent.Tool, intent.ArgumentsJson)) is not ToolValidation.Valid valid)
             {
                 return null;
@@ -466,7 +492,8 @@ public sealed class BrainService
         catch (LlmException failure)
         {
             // The request did not complete; its messages are dropped so the conversation stays consistent and the owner can simply try again.
-            return Conclude(new BrainReply(failure.Message, false, true, model, handled));
+            // Never the provider's or the adapter's own wording: only the Brain's provider-neutral sentence reaches the owner.
+            return Conclude(new BrainReply(OwnerMessageFor(failure, userMessage), false, true, model, handled));
         }
         finally
         {
