@@ -9,6 +9,7 @@ using Jarvis.Infrastructure.SystemControl;
 using Jarvis.Infrastructure.Telegram;
 using Jarvis.Infrastructure.Windows;
 using Jarvis.Ipc;
+using Jarvis.Scheduling;
 using Jarvis.Shell;
 
 namespace Jarvis.Runtime;
@@ -69,6 +70,9 @@ public sealed class RuntimeBuild : IDisposable
 
     public IDisposable? Resources { get; init; }
 
+    /// <summary>The local reminder sink the IPC service attaches itself to.</summary>
+    public RuntimeActivityChannel? DesktopReminders { get; init; }
+
     /// <summary>Receives provider-failover diagnostic lines once the IPC service exists.</summary>
     public Action<string> ProviderSink { get; set; } = _ => { };
 
@@ -119,6 +123,10 @@ public static class RuntimeComposition
         var registry = WindowsTools.CreateRegistry(statusProvider, observed, desktop: runtime.Desktop, computer: computer, control: runtime.Control);
         var scheduler = new CommandScheduler(6);
 
+        // The durable scheduler: schedules and occurrences live in the runtime database; the tools are reached by the local router.
+        var schedules = new SchedulerService(new SqliteScheduleStore(new SqliteDatabase(runtime.DatabasePath)), TimeProvider.System, log);
+        registry.Register(ScheduleTools.CreateAll(schedules));
+
         var holder = new RuntimeBuildHolder();
         ILlmClient llm = new UnavailableLlm();
         var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
@@ -140,8 +148,20 @@ public static class RuntimeComposition
             observed.Executed += transport.OnExecutedAsync;
         }
 
+        // A due command goes through the SAME scheduler and Brain as a typed one (origin "scheduled"); reminders go to the channels.
+        var desktopReminders = new RuntimeActivityChannel();
+        var channels = new List<IReminderChannel> { desktopReminders };
+        if (api is not null)
+        {
+            channels.Add(new TelegramReminderChannel(api, owner));
+        }
+
+        schedules.Handler = new ScheduledOccurrenceHandler(
+            channels, (request, trace, ct) => RunScheduledAsync(scheduler, brain, request, trace, ct), authority, log, new JournalExecutionFacts(runtime.Journal));
+
         var parts = new RuntimeParts
         {
+            Schedules = schedules,
             Brain = brain,
             Scheduler = scheduler,
             Authority = authority,
@@ -151,7 +171,7 @@ public static class RuntimeComposition
             Progress = computer.Progress,
             RunQuickTool = (tool, json, ct) => RunLowRiskAsync(registry, tool, json, ct),
         };
-        var result = new RuntimeBuild { Parts = parts, Telegram = transport, Resources = http };
+        var result = new RuntimeBuild { Parts = parts, Telegram = transport, Resources = http, DesktopReminders = desktopReminders };
         holder.Target = result;
         return result;
     }
@@ -162,6 +182,32 @@ public static class RuntimeComposition
         public RuntimeBuild? Target { get; set; }
 
         public void Sink(string line) => Target?.ProviderSink(line);
+    }
+
+    // One scheduled command: the same scheduler slot, Brain, tools and approvals as any other command.
+    public static Task<BrainReply> RunScheduledAsync(
+        CommandScheduler scheduler, BrainService brain, string request, IExecutionTrace trace, CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource<BrainReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.Submit(async token =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellationToken);
+            using var origin = CommandOrigin.Begin(CommandOrigin.Scheduled);
+            using var traced = ExecutionTrace.Begin(trace);
+            try
+            {
+                completion.TrySetResult(await brain.RespondAsync(request, linked.Token));
+            }
+            catch (OperationCanceledException)
+            {
+                completion.TrySetCanceled(cancellationToken);
+            }
+            catch (Exception failure)
+            {
+                completion.TrySetResult(new BrainReply("The scheduled command could not complete (" + failure.GetType().Name + ").", false, true, null, 0) { Route = "error" });
+            }
+        });
+        return completion.Task;
     }
 
     /// <summary>A client's quick action is a low-risk tool only: it has no approval power, so anything else is refused here.</summary>
@@ -258,6 +304,11 @@ public sealed class RuntimeHostApp : IAsyncDisposable
             var build = options.Build ?? RuntimeComposition.Build(options.Environment, options.DataDirectory, log);
             var service = new RuntimeIpcService(build.Parts, log);
             build.ProviderSink = service.NoteProviderLine;
+            if (build.DesktopReminders is { } reminders)
+            {
+                reminders.Sink = service.RecordReminder;
+            }
+
             var pipeName = options.PipeName ?? IpcProtocol.PipeName(options.DataDirectory);
             var server = new IpcServer(pipeName, service.HandleConnectionAsync);
             var app = new RuntimeHostApp(instance, build, service, server, log) { PipeName = pipeName };
@@ -281,6 +332,7 @@ public sealed class RuntimeHostApp : IAsyncDisposable
             }
 
             server.Start();
+            build.Parts.Schedules?.Start();
             log("startup: ready");
             problem = null;
             return app;
@@ -358,6 +410,11 @@ public sealed class RuntimeHostApp : IAsyncDisposable
         await _cancel.CancelAsync();
         try
         {
+            if (_build.Parts.Schedules is { } schedules)
+            {
+                await schedules.StopAsync();
+            }
+
             await _build.Parts.Scheduler.StopAsync();
             if (_telegramLoop is not null)
             {

@@ -43,6 +43,9 @@ public static class CommandOrigin
 
     public const string Telegram = "telegram";
 
+    /// <summary>A command the runtime started itself because a schedule became due (never typed by the owner at that moment).</summary>
+    public const string Scheduled = "scheduled";
+
     private static readonly AsyncLocal<string?> Value = new();
 
     public static string? Current => Value.Value;

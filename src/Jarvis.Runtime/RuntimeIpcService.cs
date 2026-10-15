@@ -16,6 +16,9 @@ public sealed class RuntimeParts
 {
     public required BrainService Brain { get; init; }
 
+    /// <summary>The durable scheduler (reminders and scheduled commands). Owned by the runtime, never by a client.</summary>
+    public Jarvis.Scheduling.SchedulerService? Schedules { get; init; }
+
     public required CommandScheduler Scheduler { get; init; }
 
     public required IApprovalAuthority Authority { get; init; }
@@ -80,6 +83,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         }
 
         parts.Brain.Observer = this;
+        if (parts.Schedules is { } schedules)
+        {
+            schedules.Changed += OnScheduleEvent;
+        }
+
         parts.Authority.Raised += OnApprovalRaised;
         parts.Authority.Resolved += OnApprovalResolved;
         _progressTimer = new Timer(_ => PublishProgress(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
@@ -196,6 +204,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
             if (_memory is not null)
             {
                 client.Enqueue(IpcEnvelope.Create(Msg.EvMemoryChanged, new MemoryChangedEvent(MemoryRows())));
+            }
+
+            if (_parts.Schedules is not null)
+            {
+                client.Enqueue(IpcEnvelope.Create(Msg.EvSchedules, ScheduleList()));
             }
 
             client.Enqueue(IpcEnvelope.Create(Msg.EvReplayBegin));
@@ -331,6 +344,12 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
                     && Enum.TryParse<MemoryCategory>(forget.Category, true, out var category):
                     _memory.Forget(category, forget.Key);
                     Reply(new AckReply(true));
+                    break;
+                case Msg.Schedules when _parts.Schedules is not null:
+                    Reply(ScheduleList());
+                    break;
+                case Msg.ScheduleAct when request.Read<ScheduleActionBody>() is { } act && _parts.Schedules is { } schedules:
+                    Reply(new AckReply(ActOnSchedule(schedules, act)));
                     break;
                 case Msg.Shutdown:
                     Reply(new AckReply(true));
@@ -487,6 +506,64 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
 
     private void PublishHealth() => Publish(IpcEnvelope.Create(Msg.EvHealth, Health()));
 
+    // ------------------------------------------------------------------ scheduling (the runtime owns it; clients list and act)
+
+    private ScheduleListDto ScheduleList()
+    {
+        if (_parts.Schedules is not { } schedules)
+        {
+            return new ScheduleListDto([]);
+        }
+
+        var zone = schedules.Zone;
+        var now = _time.GetUtcNow();
+        var items = schedules.List(includeFinished: true).OrderBy(t => t.Status is Jarvis.Scheduling.ScheduleStatus.Active or Jarvis.Scheduling.ScheduleStatus.Paused ? 0 : 1)
+            .ThenBy(t => t.NextOccurrenceUtc ?? DateTimeOffset.MaxValue).Take(40).Select(t =>
+            {
+                var last = schedules.History(t.Id, 1).FirstOrDefault();
+                return new ScheduleDto(
+                    t.Ref,
+                    t.Title,
+                    t.Action.ToString().ToLowerInvariant(),
+                    t.Definition.Kind.ToString().ToLowerInvariant(),
+                    t.Status.ToString(),
+                    Jarvis.Scheduling.ScheduleResolver.DescribeWhen(t, Jarvis.Scheduling.Recurrence.ResolveZone(t.TimeZoneId), now, arabic: false),
+                    t.NextOccurrenceUtc?.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+                    last?.Status.ToString(),
+                    last?.ScheduledForUtc.ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            }).ToList();
+        _ = zone;
+        return new ScheduleListDto(items);
+    }
+
+    private static bool ActOnSchedule(Jarvis.Scheduling.SchedulerService schedules, ScheduleActionBody act)
+    {
+        if (schedules.Find(act.Ref) is not { } task)
+        {
+            return false;
+        }
+
+        return act.Action switch
+        {
+            "pause" => schedules.Pause(task.Id) is not null,
+            "resume" => schedules.Resume(task.Id) is not null,
+            "cancel" => schedules.Cancel(task.Id) is not null,
+            "run_now" => schedules.RunNow(task.Id) is not null,
+            _ => false,
+        };
+    }
+
+    private void OnScheduleEvent(Jarvis.Scheduling.ScheduleEvent e)
+    {
+        // Domain events only (created, paused, due, delivered, failed ...): never a timer tick.
+        Record(null, IpcEnvelope.Create(Msg.EvScheduleEvent, new ScheduleEventDto(e.Kind.ToString(), e.Ref, e.Title, e.Detail, e.Late)));
+        Publish(IpcEnvelope.Create(Msg.EvSchedules, ScheduleList()));
+    }
+
+    /// <summary>The local delivery sink of reminders: recorded like any activity, so a Desktop that connects later still sees it.</summary>
+    public void RecordReminder(ReminderNotice notice) =>
+        Record(null, IpcEnvelope.Create(Msg.EvReminder, new ReminderEvent(notice.OccurrenceId, notice.Ref, notice.Title, notice.Late, notice.ScheduledForUtc.ToString("o", System.Globalization.CultureInfo.InvariantCulture))));
+
     // Command-scoped events are kept (bounded) so a client that connects later sees the same recent activity.
     private void Record(string? commandId, IpcEnvelope envelope)
     {
@@ -544,6 +621,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         _parts.Authority.Raised -= OnApprovalRaised;
         _parts.Authority.Resolved -= OnApprovalResolved;
         _parts.Brain.Observer = null;
+        if (_parts.Schedules is { } owned)
+        {
+            owned.Changed -= OnScheduleEvent;
+        }
+
         foreach (var source in _correlations.Values)
         {
             source.Cancel();

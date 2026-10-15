@@ -33,6 +33,15 @@ public sealed record ToolParameter(string Name, string Description, ToolParamete
 
 public sealed record ToolResult(bool Success, string Content)
 {
+    /// <summary>Structured execution certainty of this result (not read from <see cref="Content"/>). NotApplicable until a layer that knows sets it.</summary>
+    public ExecutionDisposition Disposition { get; init; }
+
+    /// <summary>The durable reference of the execution (the Task id of a protected action), when there is one.</summary>
+    public string? ExecutionRef { get; init; }
+
+    public ToolResult With(ExecutionDisposition disposition, string? executionRef = null) =>
+        this with { Disposition = disposition, ExecutionRef = executionRef ?? ExecutionRef };
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,

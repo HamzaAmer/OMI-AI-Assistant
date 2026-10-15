@@ -169,7 +169,7 @@ public sealed class StartupRegistration(string runKeyPath = @"Software\Microsoft
 /// approval authority, a status source, a memory panel and a progress source; every piece of state it shows lives in the runtime.
 /// It reconnects with bounded backoff, replays what a late connection missed, and never starts the runtime in a loop.
 /// </summary>
-public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IAsyncDisposable
+public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IScheduleSource, IAsyncDisposable
 {
     public const string OfflineMessage = "JARVIS runtime is offline. Reconnecting… · الـ Runtime غير متصل، جارٍ إعادة الاتصال.";
 
@@ -462,6 +462,28 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
                 _memoryRows = [.. memory.Items.Select(i => new MemoryRow(Enum.TryParse<MemoryCategory>(i.Category, out var c) ? c : MemoryCategory.Other, i.Key, i.Value))];
                 Changed?.Invoke();
                 break;
+            case Msg.EvSchedules when message.Read<ScheduleListDto>() is { } schedules:
+                _scheduleRows = [.. schedules.Items.Select(i => new ScheduleRow(
+                    i.Ref, i.Title, i.Action, i.Kind, i.Status, i.WhenText,
+                    DateTimeOffset.TryParse(i.NextUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var next) ? next : null, i.LastStatus))];
+                SchedulesChanged?.Invoke();
+                break;
+            case Msg.EvReminder when message.Read<ReminderEvent>() is { } reminder:
+                bool fresh;
+                lock (_gate)
+                {
+                    fresh = _seenReminders.Add(reminder.OccurrenceId);
+                }
+
+                // A reminder is shown once per window, even though a reconnect replays the recent ones.
+                if (fresh)
+                {
+                    ReminderDue?.Invoke(new ReminderNote(
+                        reminder.OccurrenceId, reminder.Ref, reminder.Title, reminder.Late,
+                        DateTimeOffset.TryParse(reminder.ScheduledUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) ? at : DateTimeOffset.UtcNow));
+                }
+
+                break;
             case Msg.EvTelegram when message.Read<TelegramEvent>() is { } telegram:
                 TelegramChanged?.Invoke(telegram.Status);
                 break;
@@ -612,6 +634,41 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
         catch (Exception failure) when (failure is IOException or TimeoutException)
         {
             return ToolResult.Error(OfflineMessage);
+        }
+    }
+
+    // ------------------------------------------------------------------ IScheduleSource
+
+    private IReadOnlyList<ScheduleRow> _scheduleRows = [];
+    private readonly HashSet<string> _seenReminders = new(StringComparer.Ordinal);
+
+    private event Action? SchedulesChanged;
+
+    event Action? IScheduleSource.Changed
+    {
+        add => SchedulesChanged += value;
+        remove => SchedulesChanged -= value;
+    }
+
+    public event Action<ReminderNote>? ReminderDue;
+
+    IReadOnlyList<ScheduleRow> IScheduleSource.Items() => _scheduleRows;
+
+    public async Task<bool> ActAsync(int reference, string action, CancellationToken cancellationToken = default)
+    {
+        if (_client is not { } client)
+        {
+            return false;
+        }
+
+        try
+        {
+            var reply = await client.RequestAsync(Msg.ScheduleAct, new ScheduleActionBody(reference, action), TimeSpan.FromSeconds(5), cancellationToken);
+            return reply.Read<AckReply>() is { Ok: true };
+        }
+        catch (Exception failure) when (failure is IOException or TimeoutException)
+        {
+            return false;
         }
     }
 

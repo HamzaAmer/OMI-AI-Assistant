@@ -46,6 +46,8 @@ public static class Msg
     public const string MemoryDiscard = "memory.discard";
     public const string MemoryForget = "memory.forget";
     public const string Shutdown = "shutdown";
+    public const string Schedules = "schedules.list";
+    public const string ScheduleAct = "schedules.act";
 
     public const string EvCommandStarted = "ev.command.started";
     public const string EvThinking = "ev.thinking";
@@ -62,6 +64,9 @@ public static class Msg
     public const string EvReplayBegin = "ev.replay.begin";
     public const string EvReplayEnd = "ev.replay.end";
     public const string EvShutdown = "ev.shutdown";
+    public const string EvSchedules = "ev.schedules";
+    public const string EvScheduleEvent = "ev.schedule.event";
+    public const string EvReminder = "ev.reminder";
 }
 
 /// <summary>One framed message: protocol version, type, an optional request id and a JSON body.</summary>
@@ -141,3 +146,17 @@ public sealed record ProgressEvent(IReadOnlyList<ProgressItemDto> Items);
 public sealed record MemoryRowDto(string Category, string Key, string Value);
 
 public sealed record MemoryChangedEvent(IReadOnlyList<MemoryRowDto> Items);
+
+// ---- scheduling (the runtime owns every schedule; a client only lists and acts on them)
+public sealed record ScheduleActionBody(int Ref, string Action);
+
+public sealed record ScheduleDto(
+    int Ref, string Title, string Action, string Kind, string Status, string WhenText, string? NextUtc, string? LastStatus, string? LastUtc);
+
+public sealed record ScheduleListDto(IReadOnlyList<ScheduleDto> Items);
+
+/// <summary>A domain-significant scheduling event (never a timer tick): created, paused, due, delivered, failed, skipped ...</summary>
+public sealed record ScheduleEventDto(string Kind, int Ref, string Title, string? Detail, bool Late);
+
+/// <summary>A reminder that reached the owner (shown in the Activity feed and as a notification).</summary>
+public sealed record ReminderEvent(string OccurrenceId, int Ref, string Title, bool Late, string ScheduledUtc);

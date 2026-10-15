@@ -118,6 +118,24 @@ public sealed class LocalMemoryPanel : IMemoryPanel
         _memory.Forget(_memory.PlanForget(category, key, null), CommandOrigin.Desktop);
 }
 
+/// <summary>One schedule as the shell shows it (the runtime owns the real one).</summary>
+public sealed record ScheduleRow(int Ref, string Title, string Action, string Kind, string Status, string WhenText, DateTimeOffset? Next, string? LastStatus);
+
+/// <summary>A reminder that reached the owner.</summary>
+public sealed record ReminderNote(string OccurrenceId, int Ref, string Title, bool Late, DateTimeOffset ScheduledUtc);
+
+/// <summary>The "Tasks" panel's source. The runtime owns scheduling; the shell only lists, and asks for pause, resume, cancel or run-now.</summary>
+public interface IScheduleSource
+{
+    event Action? Changed;
+
+    event Action<ReminderNote>? ReminderDue;
+
+    IReadOnlyList<ScheduleRow> Items();
+
+    Task<bool> ActAsync(int reference, string action, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Answers "can this command's result go over the chat?": a command that came from the desktop is answered on the desktop.</summary>
 public sealed class OriginAwareDelivery(IOwnerDelivery inner) : IOwnerDelivery
 {

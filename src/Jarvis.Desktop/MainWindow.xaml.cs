@@ -36,6 +36,8 @@ public partial class MainWindow : Window
         RestorePlacement();
 
         var core = model.Core;
+        // A reminder that reached the owner is also heard: the runtime delivered it, this window only presents it.
+        core.ReminderShown += _ => System.Media.SystemSounds.Asterisk.Play();
         core.Conversation.CollectionChanged += (_, e) =>
         {
             EmptyState.Visibility = core.Conversation.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

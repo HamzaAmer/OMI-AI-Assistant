@@ -12,6 +12,9 @@ public sealed record BrainReply(string Text, bool Halted, bool Failed, string? M
 
     /// <summary>For a local answer: whether the tool it ran succeeded. Null for a model answer.</summary>
     public bool? LocalToolSucceeded { get; init; }
+
+    /// <summary>Structured execution certainty of the command (what really happened), independent of <see cref="Text"/>.</summary>
+    public ExecutionOutcome Execution { get; init; } = ExecutionOutcome.None;
 }
 
 /// <summary>Sanitized timing of one command, for engineering diagnostics: the route, durations and counts. Never text, arguments or keys.</summary>
@@ -173,6 +176,7 @@ public sealed class BrainService
 
         BrainReply Conclude(BrainReply reply, string? intent = null, long parseMilliseconds = 0)
         {
+            reply = reply with { Execution = TakeExecution(commandId) };
             Notify(o => o.CommandFinished(commandId, reply));
             RaiseTiming(new CommandTiming(reply.Route, intent, parseMilliseconds, clock.ElapsedMilliseconds, llmCalls, llmMilliseconds, reply.Failed || reply.LocalToolSucceeded == false));
             return reply;
@@ -478,7 +482,12 @@ public sealed class BrainService
                 // Keep the plain sentence.
             }
 
-            var reply = new BrainReply(text, false, false, null, 1) { Route = "local", LocalToolSucceeded = result.Success };
+            var reply = new BrainReply(text, false, false, null, 1)
+            {
+                Route = "local",
+                LocalToolSucceeded = result.Success,
+                Execution = new ExecutionOutcome(result.Disposition, result.ExecutionRef),
+            };
             Notify(o => o.CommandFinished(commandId, reply));
             return reply;
         }
@@ -498,7 +507,30 @@ public sealed class BrainService
         }
     }
 
+    // The most severe structured execution outcome of each running command (several tool calls merge; uncertainty wins).
+    private readonly Dictionary<string, ExecutionOutcome> _executions = [];
+
+    private ExecutionOutcome TakeExecution(string commandId)
+    {
+        lock (_gate)
+        {
+            return _executions.Remove(commandId, out var outcome) ? outcome : ExecutionOutcome.None;
+        }
+    }
+
     private async Task<ToolResult> HandleAsync(string commandId, ToolCall call, CancellationToken cancellationToken)
+    {
+        var result = await HandleObservedAsync(commandId, call, cancellationToken);
+        var outcome = new ExecutionOutcome(result.Disposition, result.ExecutionRef);
+        lock (_gate)
+        {
+            _executions[commandId] = _executions.TryGetValue(commandId, out var known) ? ExecutionOutcome.Worst(known, outcome) : outcome;
+        }
+
+        return result;
+    }
+
+    private async Task<ToolResult> HandleObservedAsync(string commandId, ToolCall call, CancellationToken cancellationToken)
     {
         if (Observer is null)
         {
@@ -531,7 +563,7 @@ public sealed class BrainService
         var validation = _registry.Validate(call);
         if (validation is ToolValidation.Invalid invalid)
         {
-            return ToolResult.Error(invalid.Reason);
+            return ToolResult.Error(invalid.Reason).With(ExecutionDisposition.KnownFailure);
         }
 
         var valid = (ToolValidation.Valid)validation;
@@ -540,7 +572,7 @@ public sealed class BrainService
         {
             if (tool.Precheck is not null && await tool.Precheck(arguments, cancellationToken) is { } refused)
             {
-                return refused;
+                return refused.Disposition == ExecutionDisposition.NotApplicable ? refused.With(ExecutionDisposition.KnownFailure) : refused;
             }
 
             // Only the registry's own classification counts. Read-only and low-risk tools run; every other class waits for the owner.
@@ -551,18 +583,28 @@ public sealed class BrainService
                     new ApprovalRequest(call.Id, tool.Name, tool.Describe(arguments), arguments.Display, fingerprint, arguments.Canonical, commandId), cancellationToken);
                 if (decision is null || decision.CallId != call.Id || decision.Fingerprint != fingerprint)
                 {
-                    return ToolResult.Error("Not executed: the approval did not match this exact request.");
+                    return ToolResult.Error("Not executed: the approval did not match this exact request.").With(ExecutionDisposition.PolicyDenied);
                 }
 
                 if (!decision.Approved)
                 {
-                    return ToolResult.Error("The owner denied this one request. It was not executed. A denial applies to that request only: if the owner asks again, call the tool again so a new approval is requested.");
+                    return ToolResult.Error("The owner denied this one request. It was not executed. A denial applies to that request only: if the owner asks again, call the tool again so a new approval is requested.").With(ExecutionDisposition.PolicyDenied);
                 }
 
                 arguments = arguments.WithApproval(fingerprint, decision.ApprovalId);
             }
 
-            return await tool.Execute(arguments, cancellationToken);
+            // From here on an effect may happen: the trace is told first (and durably) so a crash can be classified from facts.
+            var mayChange = tool.SafetyOf(arguments) != ToolSafety.ReadOnlySafe;
+            if (mayChange)
+            {
+                ExecutionTrace.Current?.ToolInvoking(tool.Name);
+            }
+
+            var executed = await tool.Execute(arguments, cancellationToken);
+            return executed.Disposition != ExecutionDisposition.NotApplicable
+                ? executed
+                : executed.With(executed.Success ? ExecutionDisposition.Succeeded : ExecutionDisposition.KnownFailure);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -570,8 +612,10 @@ public sealed class BrainService
         }
         catch (Exception)
         {
-            // Details stay out of the model's context; the tool failed and nothing is retried automatically.
-            return ToolResult.Error("The tool failed.");
+            // Details stay out of the model's context; the tool failed and nothing is retried automatically. A tool that may have changed
+            // something and then threw leaves the effect uncertain.
+            return ToolResult.Error("The tool failed.").With(
+                tool.SafetyOf(arguments) == ToolSafety.ReadOnlySafe ? ExecutionDisposition.KnownFailure : ExecutionDisposition.UnknownOutcome);
         }
     }
 }

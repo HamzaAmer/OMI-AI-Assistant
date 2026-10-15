@@ -343,3 +343,50 @@ Gold Dash is a completed, architecturally frozen **External Specialized Trading 
 ## Next milestone
 
 **JARVIS DEVICE CONTROL v1** continues: application, window and UI control are in place (discovery, auto-launch, window management, graceful approved close, UI Automation). Further device capabilities come as new vertical slices on top of the frozen Core and Application layers, each through the same protected path.
+
+## PROACTIVE AGENT / TASKS / SCHEDULING v1
+
+JARVIS now owns time. The always-on **RuntimeHost** (never the Desktop) runs one durable scheduler, so reminders and scheduled
+commands fire with the Desktop closed and survive a restart or reboot.
+
+```
+Desktop / Telegram → Brain → LocalIntentRouter (schedule intents) → schedule_* tools → SchedulerService → SQLite
+                                         due → occurrence → reminder channels  |  Brain → tools → Policy / approval / audit / PEP
+```
+
+- **Ownership and boundaries.** `Jarvis.Scheduling` is a dependency-free domain (models, recurrence, parser, engine, store port).
+  `SqliteScheduleStore` (Infrastructure) persists to the runtime database; the Runtime wires delivery and execution. The scheduler
+  never calls a capability: a due command is submitted to the same command scheduler and Brain as a typed one (origin
+  `scheduled`), so Policy, approvals and audit apply unchanged.
+- **Model.** A `ScheduledTask` (short stable `#ref`, title, request, action, definition, time zone, next/last, status, misfire and
+  concurrency policy, version) is NOT an execution. Each firing is a durable `ScheduledOccurrence`, unique on
+  `(task, scheduled instant)`.
+- **Time.** Instants are UTC; calendar recurrence is evaluated in the schedule's time zone (saved JARVIS setting, else the machine's
+  zone), so "every day at 8 PM" stays 8 PM across daylight saving (a time that does not exist moves to the first valid time; a time
+  that happens twice means its first occurrence). Read it with "what time zone"; changing it asks for approval.
+- **Types.** one-time (absolute or relative), daily, weekly (several days), interval, optional end. Dayparts: morning 08:00, noon
+  12:00, afternoon 15:00, evening 19:00, night 21:00. A bare hour for a one-time reminder means the next time the clock shows it; a
+  bare hour for a recurring schedule is asked about (AM or PM). Replies always spell out AM/PM.
+- **Engine.** One loop per RuntimeHost: waits until the nearest due time (no polling), wakes when the schedule set changes, cancels
+  cleanly. A due task becomes an occurrence in ONE transaction that also advances its next time (guarded by the task version and the
+  uniqueness constraint), so duplicate scans, races or a crash after the claim cannot create or run it twice.
+- **Restart recovery.** A claimed occurrence that never started is dispatched; a reminder that was mid-delivery is re-delivered only
+  to channels that have not confirmed; a command that was running becomes `UnknownOutcome` and is never replayed.
+- **Misfires.** One-time: fire once when back, marked late. Intervals under 6 h: skip what was missed and resume (30-minute schedule,
+  8 hours off ⇒ nothing at boot). Daily/weekly: fire the latest missed one once if still relevant (12 h), else skip; then resume.
+- **Concurrency.** A command whose previous occurrence is still running is skipped (default) or one is queued (`QueueOne`).
+- **Reminder vs action.** "remind me ..." only notifies, whatever the text says. A schedule that RUNS something needs a command the
+  local router understands and the owner's approval to create, and EVERY future occurrence passes current Policy and asks for approval
+  again. No approval is stored or reused. Anything not clearly a reminder or an understood command is asked about, not guessed.
+- **Delivery.** Per-channel results are persisted: the runtime activity feed (always, and replayed to a Desktop that connects later)
+  and Telegram when configured. At least one confirmed channel ⇒ delivered; none ⇒ bounded retry with backoff (1, 2, 4, 8 min, 5
+  attempts), never repeating a confirmed channel.
+- **Honest limits.** Scheduling is durable and deduplicated; it is not universal exactly-once. External side effects keep the
+  existing execution / UnknownOutcome semantics. Time-driven only: condition watches and agent jobs plug in later as new schedule
+  kinds and occurrence handlers without replacing the scheduler.
+
+Supported phrases (Arabic, Libyan and English): `ذكرني بعد 10 دقايق ...`, `ذكرني بعد نص ساعة ...`, `ذكرني بكرة الساعة 9 الصبح ...`,
+`كل يوم الساعة 8 مساء ذكرني ...`, `كل جمعة الساعة 3 العصر ...`, `كل ساعتين ذكرني ...`, `remind me in 20 minutes to ...`,
+`every day at 8 PM remind me ...`; manage with `شن عندي مهام؟`, `وقف التذكير رقم 1`, `رجع التذكير رقم 1`, `ألغي رقم 2`,
+`غير موعد التذكير رقم 1 الى كل يوم الساعة 9 صباحا`, `show my reminders`, `pause|resume|cancel reminder N`. The Desktop has a
+Tasks & Reminders panel (pause/resume, run now, cancel).

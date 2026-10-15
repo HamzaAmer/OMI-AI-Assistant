@@ -152,6 +152,12 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
         utterance = LocalInputText.Strip(utterance);
         var arabicInput = utterance.Any(c => c is >= '\u0600' and <= '\u06FF');
 
+        // Scheduling ("remind me ...", "every day at ...", "cancel reminder 2") comes before memory so "ذكرني" is a reminder.
+        if (LocalScheduleIntents.TryMatch(utterance, arabicInput) is { } scheduling)
+        {
+            return scheduling;
+        }
+
         // Explicit memory commands (save, forget, list) come first and keep the owner's original spelling and case.
         if (LocalMemoryIntents.TryMatch(utterance, arabicInput, questions: false) is { } memory)
         {

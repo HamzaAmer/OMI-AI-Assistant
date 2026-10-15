@@ -15,6 +15,9 @@ public sealed class ShellCoreOptions
     /// <summary>The "About you" panel source. Takes precedence over <see cref="Memory"/>.</summary>
     public IMemoryPanel? MemoryPanel { get; init; }
 
+    /// <summary>The "Tasks" panel source (reminders and scheduled commands). The runtime owns them.</summary>
+    public IScheduleSource? Schedules { get; init; }
+
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
     public IStatusSource? Status { get; init; }
@@ -97,7 +100,66 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             _memory.Changed += RefreshMemory;
             RefreshMemory();
         }
+
+        if (_options.Schedules is { } schedules)
+        {
+            schedules.Changed += RefreshSchedules;
+            schedules.ReminderDue += OnReminderDue;
+            RefreshSchedules();
+        }
     }
+
+    /// <summary>The runtime's reminders and scheduled commands (none when empty).</summary>
+    public ObservableCollection<ScheduleItemViewModel> Schedules { get; } = [];
+
+    /// <summary>True when the runtime offers scheduling, so the Tasks panel is shown.</summary>
+    public bool SchedulesEnabled => _options.Schedules is not null;
+
+    public void RefreshSchedules()
+    {
+        if (_options.Schedules is not { } source)
+        {
+            return;
+        }
+
+        List<ScheduleItemViewModel> items;
+        try
+        {
+            items = [.. source.Items().Select(r => new ScheduleItemViewModel(r,
+                new RelayCommand(_ => _ = source.ActAsync(r.Ref, r.Status == "Paused" ? "resume" : "pause"), _ => r.Status is "Active" or "Paused"),
+                new RelayCommand(_ => _ = source.ActAsync(r.Ref, "cancel"), _ => r.Status is "Active" or "Paused"),
+                new RelayCommand(_ => _ = source.ActAsync(r.Ref, "run_now"), _ => r.Status is not "Cancelled")))];
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        _ui.Post(() =>
+        {
+            Schedules.Clear();
+            foreach (var item in items)
+            {
+                Schedules.Add(item);
+            }
+        });
+    }
+
+    // A reminder that reached the owner becomes an Activity entry (and the window may notify) - once, even after a reconnect.
+    private void OnReminderDue(ReminderNote note) => _ui.Post(() =>
+    {
+        Activity.Insert(0, new ActivityItem(
+            (note.Late ? "âڈ° (late) " : "âڈ° ") + Plain(note.Title), true, _options.Time.GetUtcNow()));
+        while (Activity.Count > MaxActivity)
+        {
+            Activity.RemoveAt(Activity.Count - 1);
+        }
+
+        ReminderShown?.Invoke(note);
+    });
+
+    /// <summary>Raised on the UI thread when a reminder arrives (the window shows a notification).</summary>
+    public event Action<ReminderNote>? ReminderShown;
 
     public ObservableCollection<CommandViewModel> Conversation { get; } = [];
 

@@ -99,6 +99,7 @@ internal sealed class DenyingGate : IApprovalGate
     }
 }
 
+[Collection("LatencySensitive")]
 public class LocalPathTests
 {
     private sealed class Tools

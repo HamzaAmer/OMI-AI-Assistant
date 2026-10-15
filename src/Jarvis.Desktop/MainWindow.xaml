@@ -276,6 +276,36 @@
                         </StackPanel>
                     </Border>
 
+                    <Border Style="{StaticResource Panel}" Visibility="{Binding Core.SchedulesEnabled, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel>
+                            <TextBlock Text="TASKS &amp; REMINDERS" Style="{StaticResource SectionTitle}" />
+                            <ItemsControl ItemsSource="{Binding Core.Schedules}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type shell:ScheduleItemViewModel}">
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                                                        Visibility="{Binding IsLive, Converter={StaticResource BoolToVisibility}}">
+                                                <Button Content="&#xE769;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="12"
+                                                        ToolTip="Pause / resume" Command="{Binding PauseResumeCommand}" />
+                                                <Button Content="&#xE768;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="12"
+                                                        ToolTip="Run now" Command="{Binding RunNowCommand}" />
+                                                <Button Content="&#xE711;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="12"
+                                                        ToolTip="Cancel" Command="{Binding CancelCommand}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
                     <Border Style="{StaticResource Panel}" Visibility="{Binding Core.Apps.Count, Converter={StaticResource PresentToVisibility}}">
                         <StackPanel>
                             <TextBlock Text="APPS" Style="{StaticResource SectionTitle}" />

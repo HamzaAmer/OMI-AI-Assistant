@@ -444,6 +444,29 @@ public sealed class MemoryItemViewModel(string label, string value, ICommand for
     public ICommand ForgetCommand { get; } = forget;
 }
 
+/// <summary>One reminder or scheduled command in the Tasks panel.</summary>
+public sealed class ScheduleItemViewModel(ScheduleRow row, ICommand pauseResume, ICommand cancel, ICommand runNow)
+{
+    public int Ref { get; } = row.Ref;
+
+    public string Title { get; } = "#" + row.Ref + " " + row.Title;
+
+    public string Detail { get; } = row.WhenText + (row.Status is "Active" ? string.Empty : " آ· " + row.Status.ToLowerInvariant())
+        + (row.LastStatus is { Length: > 0 } last ? " آ· last: " + last.ToLowerInvariant() : string.Empty);
+
+    public string Kind { get; } = row.Action == "command" ? "COMMAND" : "REMINDER";
+
+    public bool IsPaused { get; } = row.Status == "Paused";
+
+    public bool IsLive { get; } = row.Status is "Active" or "Paused";
+
+    public ICommand PauseResumeCommand { get; } = pauseResume;
+
+    public ICommand CancelCommand { get; } = cancel;
+
+    public ICommand RunNowCommand { get; } = runNow;
+}
+
 /// <summary>A category of remembered facts (Preferences, Projects, Devices, Goals ...).</summary>
 public sealed class MemoryGroupViewModel(string title, IReadOnlyList<MemoryItemViewModel> items)
 {

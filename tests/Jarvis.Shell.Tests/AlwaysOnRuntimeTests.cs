@@ -8,6 +8,7 @@ using Jarvis.Infrastructure.Telegram;
 using Jarvis.Ipc;
 using Jarvis.Memory;
 using Jarvis.Runtime;
+using Jarvis.Scheduling;
 using Jarvis.Shell;
 
 namespace Jarvis.Shell.Tests;
@@ -119,6 +120,11 @@ internal sealed class RuntimeFixture : IAsyncDisposable
 
     public ToolRegistry Registry { get; set; } = null!;
 
+    /// <summary>The durable scheduler of this runtime when it was started with scheduling (a manual clock in tests).</summary>
+    public SchedulerService? Scheduler { get; set; }
+
+    public IApprovalAuthority? Authority { get; set; }
+
     public static RuntimeFixture Create(string? directory = null)
     {
         var dir = directory ?? Path.Combine(Path.GetTempPath(), "jarvis-rt-" + Guid.NewGuid().ToString("N")[..8]);
@@ -129,7 +135,7 @@ internal sealed class RuntimeFixture : IAsyncDisposable
     public string DatabasePath => Path.Combine(Directory, "jarvis.db");
 
     /// <summary>Starts (or restarts) the runtime process-equivalent in this test process.</summary>
-    public RuntimeHostApp? StartRuntime(Func<string, (string Tool, string Arguments)?>? plan = null, Func<string, bool>? fail = null, string? answer = null, bool polling = false)
+    public RuntimeHostApp? StartRuntime(Func<string, (string Tool, string Arguments)?>? plan = null, Func<string, bool>? fail = null, string? answer = null, bool polling = false, TimeProvider? scheduleTime = null)
     {
         var database = new SqliteDatabase(DatabasePath);
         var store = new PendingApprovalStore(database);
@@ -169,17 +175,41 @@ internal sealed class RuntimeFixture : IAsyncDisposable
         var brain = new BrainService(llm, Registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
         Memory = PersonalMemoryModule.Attach(Registry, brain, DatabasePath, new KeyedProtector(0x33));
         Transport = new TelegramTransport(Api, Owner, brain, gate, store, Registry, TimeProvider.System, TextWriter.Null, scheduler);
+        var authority = new TelegramApprovalAuthority(gate);
+        Authority = authority;
+        RuntimeActivityChannel? desktopReminders = null;
+        if (scheduleTime is not null)
+        {
+            Scheduler?.Dispose();
+            Scheduler = new SchedulerService(new SqliteScheduleStore(database), scheduleTime);
+            Scheduler.SetTimeZone("UTC");
+            Registry.Register(ScheduleTools.CreateAll(Scheduler));
+            desktopReminders = new RuntimeActivityChannel();
+            Scheduler.Handler = new ScheduledOccurrenceHandler(
+                [desktopReminders, new TelegramReminderChannel(Api, Owner)],
+                (request, trace, ct) => RuntimeComposition.RunScheduledAsync(scheduler, brain, request, trace, ct),
+                authority,
+                null,
+                new JournalExecutionFacts(new ExecutionJournal(database)));
+        }
+
         var parts = new RuntimeParts
         {
             Brain = brain,
             Scheduler = scheduler,
-            Authority = new TelegramApprovalAuthority(gate),
+            Schedules = Scheduler,
+            Authority = authority,
             Memory = Memory,
             Status = new FixedStatus(),
             Apps = new NoApps(),
         };
         App = RuntimeHostApp.Start(
-            new RuntimeStartOptions { DataDirectory = Directory, PipeName = Pipe, Build = new RuntimeBuild { Parts = parts, Telegram = polling ? Transport : null } },
+            new RuntimeStartOptions
+            {
+                DataDirectory = Directory,
+                PipeName = Pipe,
+                Build = new RuntimeBuild { Parts = parts, Telegram = polling ? Transport : null, DesktopReminders = desktopReminders },
+            },
             out _);
         return App;
     }

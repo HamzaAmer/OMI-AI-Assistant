@@ -267,6 +267,40 @@ public sealed class ExecutionJournal(SqliteDatabase database)
             reader.IsDBNull(2) ? null : EvidenceReference.Create(reader.GetString(2)));
     }
 
+    /// <summary>What the durable record says about a Task: nothing begun, a known result, or begun without a known result.</summary>
+    public Jarvis.Brain.ExecutionFact FactOf(string taskId)
+    {
+        using var connection = database.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT state, result_json FROM executions WHERE task_id = $t ORDER BY started_at";
+        command.Parameters.AddWithValue("$t", taskId);
+        using var reader = command.ExecuteReader();
+        var any = false;
+        var fact = Jarvis.Brain.ExecutionFact.Succeeded;
+        while (reader.Read())
+        {
+            any = true;
+            if (reader.GetString(0) != Completed || reader.IsDBNull(1))
+            {
+                // Started without a recorded result: the capability may have been invoked, so the outcome is unknown.
+                return Jarvis.Brain.ExecutionFact.UnknownOutcome;
+            }
+
+            var result = SnapshotJson.ResultFromJson(reader.GetString(1));
+            if (result.IsUnknownOutcome)
+            {
+                return Jarvis.Brain.ExecutionFact.UnknownOutcome;
+            }
+
+            if (!result.IsSuccess)
+            {
+                fact = Jarvis.Brain.ExecutionFact.KnownFailure;
+            }
+        }
+
+        return any ? fact : Jarvis.Brain.ExecutionFact.NotInvoked;
+    }
+
     public void Complete(OperationAttemptId attemptId, ExecutionResult result, EvidenceReference evidence)
     {
         using var connection = database.Open();

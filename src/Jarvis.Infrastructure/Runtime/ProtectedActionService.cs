@@ -68,7 +68,7 @@ public sealed class ProtectedActionService(
         var verdict = _classifier.Classify(invocation);
         if (verdict.Class == ActionClass.Deny)
         {
-            return ToolResult.Error("Not executed: " + verdict.Reason);
+            return ToolResult.Error("Not executed: " + verdict.Reason).With(ExecutionDisposition.PolicyDenied);
         }
 
         var lowRisk = verdict.Class == ActionClass.LowRisk;
@@ -76,7 +76,7 @@ public sealed class ProtectedActionService(
             && (approvedArguments.ApprovalFingerprint is null
                 || !string.Equals(approvedArguments.ApprovalFingerprint, ApprovalFingerprint.Of(toolName, approvedArguments), StringComparison.Ordinal)))
         {
-            return ToolResult.Error("Not executed: this action was not approved by the owner.");
+            return ToolResult.Error("Not executed: this action was not approved by the owner.").With(ExecutionDisposition.PolicyDenied);
         }
 
         // An approved computer action must still be exactly what the approval prompt showed: the same items in the same state.
@@ -84,7 +84,8 @@ public sealed class ProtectedActionService(
         if (invocation.Kind == LocalCapabilityKind.ComputerControl && !lowRisk
             && !_computer.MatchesApproved(approvedArguments.ApprovalFingerprint, invocation.Name))
         {
-            return ToolResult.Error("Not executed: the files changed after the approval was shown (or the approval is no longer valid). Nothing was changed; ask the owner again.");
+            return ToolResult.Error("Not executed: the files changed after the approval was shown (or the approval is no longer valid). Nothing was changed; ask the owner again.")
+                .With(ExecutionDisposition.PolicyDenied);
         }
 
         // Commands may run at the same time, but two mutations of the same application take turns. Reads and other applications are not held up.
@@ -109,6 +110,8 @@ public sealed class ProtectedActionService(
         }
 
         var taskId = created.Task.Id;
+        // Durable linkage BEFORE anything can be invoked: the caller (the scheduler) records which Task this execution is.
+        ExecutionTrace.Current?.TaskCreated(taskId.Value);
         if (lowRisk)
         {
             ledger.IssuePolicyGrant(taskId, invocation);
@@ -162,7 +165,7 @@ public sealed class ProtectedActionService(
             ready = await _desktop.WaitForWindowAsync(invocation.Readable, invocation.Name, windowOwnersBefore, cancellationToken);
         }
 
-        return Describe(result, invocation, closed, ready, operationId.Value);
+        return Describe(result, invocation, closed, ready, operationId.Value).With(DispositionOf(result), taskId.Value);
     }
 
     /// <summary>The application a protected action works on, as a lock key: all mutations of one application serialize, different ones do not.</summary>
@@ -191,7 +194,22 @@ public sealed class ProtectedActionService(
     private WindowInfo? WindowOfElement(string elementId) => elementId.Length >= 11 ? _desktop.WindowById("win-" + elementId[3..11]) : null;
 
     private static ToolResult Stopped(string step) =>
-        ToolResult.Error($"Not executed: JARVIS could not finish {step}, so nothing was done on the computer.");
+        ToolResult.Error($"Not executed: JARVIS could not finish {step}, so nothing was done on the computer.")
+            .With(ExecutionDisposition.UnavailableBeforeExecution);
+
+    /// <summary>The structured certainty of a protected execution, straight from the Application result (never from wording).</summary>
+    private static ExecutionDisposition DispositionOf(ProtectedExecutionResult result) => result switch
+    {
+        ProtectedExecutionResult.Executed executed => OfExecution(executed.Execution),
+        ProtectedExecutionResult.ExecutedCompletionPending pending => OfExecution(pending.Execution),
+        ProtectedExecutionResult.PolicyDenied => ExecutionDisposition.PolicyDenied,
+        _ => ExecutionDisposition.UnavailableBeforeExecution,
+    };
+
+    private static ExecutionDisposition OfExecution(Jarvis.Core.Failure.ExecutionResult execution) =>
+        execution.IsSuccess ? ExecutionDisposition.Succeeded
+        : execution.IsUnknownOutcome ? ExecutionDisposition.UnknownOutcome
+        : ExecutionDisposition.KnownFailure;
 
     private ToolResult Describe(ProtectedExecutionResult result, LocalCapabilityInvocation invocation, TaskLifecycleResult? closed, bool? ready = null, string? operationId = null)
     {
