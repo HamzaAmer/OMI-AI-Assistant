@@ -283,6 +283,67 @@ public partial class MainWindow : Window
 
     private void OnImportCancel(object sender, RoutedEventArgs e) => _model.Core.CancelImport();
 
+    // Voice belongs to the runtime: these buttons only send it a control and show what it reports.
+    private void OnVoiceToggle(object sender, RoutedEventArgs e) =>
+        _model.Core.VoiceCommand(_model.Core.VoiceEnabled ? "disable" : "enable");
+
+    private void OnVoiceMute(object sender, RoutedEventArgs e) =>
+        _model.Core.VoiceCommand(_model.Core.VoiceMuted ? "unmute" : "mute");
+
+    private void OnVoiceStop(object sender, RoutedEventArgs e) => _model.Core.VoiceCommand("stop-speaking");
+
+    private void OnVoiceSleep(object sender, RoutedEventArgs e) =>
+        _model.Core.VoiceCommand(_model.Core.VoiceSleeping ? "wake" : "sleep");
+
+    // Push-to-talk works both ways: hold the button and release to send, or click once to start and click again to send. A press
+    // shorter than a moment is a click (the recording keeps going until the next click); it is never a discarded half-second.
+    private bool _talking;
+    private bool _talkSticky;
+    private long _talkPressedAt;
+
+    private void OnTalkDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (_talking && _talkSticky)
+        {
+            _talking = false;
+            _talkSticky = false;
+            ((System.Windows.UIElement)sender).ReleaseMouseCapture();
+            _model.Core.VoiceCommand("ptt-stop");
+            return;
+        }
+
+        if (_talking)
+        {
+            return;
+        }
+
+        _talking = true;
+        _talkSticky = false;
+        _talkPressedAt = Environment.TickCount64;
+        ((System.Windows.UIElement)sender).CaptureMouse();
+        _model.Core.VoiceCommand("ptt-start");
+    }
+
+    private void OnTalkUp(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_talking || _talkSticky)
+        {
+            return;
+        }
+
+        if (Environment.TickCount64 - _talkPressedAt < 450)
+        {
+            // A click: keep recording until the next click.
+            _talkSticky = true;
+            ((System.Windows.UIElement)sender).ReleaseMouseCapture();
+            return;
+        }
+
+        _talking = false;
+        ((System.Windows.UIElement)sender).ReleaseMouseCapture();
+        _model.Core.VoiceCommand("ptt-stop");
+    }
+
     private void OnAttach(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Attach a file", CheckFileExists = true, Multiselect = true };

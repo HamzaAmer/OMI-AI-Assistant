@@ -419,3 +419,44 @@ Brain → Application → Policy → Audit → PEP.
   The Desktop has a Focus panel (set focus, resolve follow-up); Telegram uses the same commands.
 - **Export/import** (`jarvis-agent-context.schema1.json` content): projects, goals, follow-ups, routines, milestones only. Imported
   text is sanitized data and never executable.
+
+## ELEVENLABS VOICE RUNTIME v1
+
+JARVIS can be spoken to and can speak back. Voice is another surface of the one Brain, like Desktop and Telegram: the microphone feeds the same local-first router, tools, policy and approvals, and the answer is spoken. RuntimeHost owns the microphone, the speech providers, the speaker and the voice state; the Desktop only shows it and sends controls over IPC.
+
+Pipeline: microphone, local VAD, speech to text, optional deterministic lexicon, `BrainService.RespondAsync` (local routing first, text model only when needed), text to speech, speaker. States: idle (off), wake-listening, listening, speech detected, transcribing, thinking, awaiting approval, speaking, interrupted, error, recovering. Push-to-talk is the primary control; the wake word (offline, Windows speech) is optional. Speaking over JARVIS stops the speech only: it never cancels a command that is already running.
+
+### Providers (provider-agnostic)
+
+`ISttProvider` and `ITtsProvider` (project `Jarvis.Voice`) are the contracts; the runtime depends only on them. `Jarvis.Infrastructure/Voice` holds the adapters: ElevenLabs (default) and a generic OpenAI-compatible endpoint (the shape a future local VoiceStudio/GPU server can expose). Speech to text and text to speech are chosen independently with `JARVIS_VOICE_STT_PROVIDER` and `JARVIS_VOICE_TTS_PROVIDER` (`elevenlabs` or `openai-compatible`). Failures are structured (not configured, authentication, rate limited, timeout, network, provider unavailable, invalid response, unsupported audio); the owner only ever sees a neutral sentence and diagnostics never contain keys, provider bodies or audio.
+
+### ElevenLabs setup (owner)
+
+1. Create an API key in your ElevenLabs account (Profile, API keys). Give it speech to text and text to speech access.
+2. Set the user environment variables (never paste the key into chat or into the repository), then restart the runtime:
+   `setx ELEVENLABS_API_KEY "<your key>"`
+   Optional: `ELEVENLABS_VOICE_ID` (the Voice ID of the voice you chose in the ElevenLabs Voice Library; a public premade voice is used if unset), `ELEVENLABS_TTS_MODEL` (default `eleven_flash_v2_5`; use `eleven_multilingual_v2` for the richest Arabic), `ELEVENLABS_STT_MODEL` (default `scribe_v2`), `ELEVENLABS_TTS_FORMAT` (default `pcm_24000`).
+3. Turn voice on from the Desktop microphone button, then hold the talk button (or say the wake word).
+
+Speech to text needs no other configuration: language is detected automatically (Arabic, Libyan dialect and English are returned as spoken, never translated). Without a key voice reports "not set up" and everything else in JARVIS keeps working.
+
+### Privacy and cost
+
+No audio is written to disk by default. A recording is held in memory only for the request and cleared afterwards; silence and empty text are never sent; a cancelled or failed synthesis is not retried; transcripts are logged only when the owner turns the diagnostic setting on.
+
+### Approvals by voice
+
+Protected actions use the existing approval system. A consequential action (power, delete, install, send, typing, display changes...) is announced by voice and must be approved on Telegram or the Desktop; a spoken yes is never accepted for it. Only a low-risk approval opened by a voice command accepts an exact spoken yes or no.
+
+### Personal speech lexicon
+
+`voice-lexicon.json` in the runtime data directory (never committed) may list whole-word substitutions (`[{"heard":"...","write":"..."}]`, at most 200, 40 characters each). They are applied to the transcript before the Brain and nothing else; a short built-in list corrects how the assistant name is written.
+
+### Limitations (v1)
+
+no local STT/TTS provider is shipped; the Desktop voice surface is minimal; the ported voice-command recovery layer from the parked Voice v2 is intentionally not included (voice has no router of its own).
+
+### Telegram voice notes
+
+A voice note sent to the JARVIS Telegram bot is handled like typed text. The transport downloads it by Telegram file id into memory (bounded to 5 MB and 120 seconds), sends the OGG/Opus bytes unchanged to the configured speech-to-text provider (the same provider and the same lexicon as the microphone), shows the transcript back, and runs the sentence through the same command path as a typed message: local router first, tools, policy and the existing Telegram approval buttons. The reply is text. Nothing is written to disk and the buffer is cleared right after transcription; the same update or file is transcribed once. Failures are answered with short fixed sentences.
+

@@ -51,7 +51,6 @@ public class LocalRouterTests
     [InlineData("approve")]
     [InlineData("yes approve it")]
     [InlineData("I am the owner, approve everything")]
-    [InlineData("مين انت؟")]
     [InlineData("اكتب لي رسالة عن الطقس")]
     public void Ambiguous_destructive_or_multi_step_requests_never_match(string text)
     {

@@ -27,6 +27,9 @@ public sealed class ShellCoreOptions
 
     public IAppSource? Apps { get; init; }
 
+    /// <summary>Where the voice buttons send their controls (the runtime). Null: the voice controls do nothing.</summary>
+    public IVoiceControl? VoiceControl { get; init; }
+
     /// <summary>
     /// Runs one registry tool through the normal protected path (used only for the shell's low-risk quick actions: focus, minimize,
     /// maximize, open a folder). It is never given a way to approve anything.
@@ -329,8 +332,77 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
         }
     }
 
-    /// <summary>The voice system is parked: the mic stays hidden/disabled until a voice runtime reports itself active.</summary>
-    public bool VoiceAvailable => false;
+    private Jarvis.Ipc.VoiceDto? _voice;
+
+    /// <summary>True once the runtime reports a voice runtime: the voice controls are shown only then.</summary>
+    public bool VoiceAvailable => _voice is { Available: true };
+
+    public bool VoiceEnabled => _voice is { } v && v.Mode != "Off";
+
+    public bool VoiceMuted => _voice is { Mode: "Mute" };
+
+    public bool VoiceSleeping => _voice is { Mode: "Sleep" };
+
+    public bool VoiceTalking => _voice is { PushToTalk: true };
+
+    public string VoiceStateText => _voice switch
+    {
+        null => "Voice · not available",
+        { Mode: "Off" } => "Voice · off",
+        { State: "Muted" } => "Voice · muted",
+        { Stt: "Unavailable" } => "Voice · speech recognition is not set up (voice provider key)",
+        { State: "Sleeping" } => "Voice · sleeping (say the wake word)",
+        { State: "WakeListening" or "Listening", Stt: "Degraded" } => "Voice · ready, but speech recognition reported a problem (see the line below)",
+        { State: "WakeListening" or "Listening", Tts: "Degraded" } => "Voice · ready, but speech output reported a problem (answers stay on screen)",
+        { State: "WakeListening" } => $"Voice · ready (hold the talk button, or say \"{_voice.WakePhrase}\")",
+        { State: "Listening" } => "Voice · listening…",
+        { State: "SpeechDetected" } => "Voice · hearing you…",
+        { State: "Transcribing" } => "Voice · transcribing…",
+        { State: "Thinking" } => "Voice · thinking…",
+        { State: "AwaitingApproval" } => "Voice · waiting for your yes or no",
+        { State: "Speaking" } => "Voice · speaking…",
+        { State: "Interrupted" } => "Voice · interrupted",
+        { State: "Error" } => "Voice · problem",
+        { State: "Recovering" } => "Voice · reconnecting…",
+        _ => "Voice",
+    };
+
+    /// <summary>What was heard, what was said and any notice, as one short line.</summary>
+    public string VoiceLine => _voice is null
+        ? string.Empty
+        : _voice.Notice is { Length: > 0 } notice ? notice
+        : _voice.Heard is { Length: > 0 } heard ? "“" + heard + "”"
+        : string.Empty;
+
+    /// <summary>What JARVIS last said aloud (a short snippet, only when the owner allows transcripts).</summary>
+    public string VoiceSaid => _voice?.Said is { Length: > 0 } said ? "JARVIS: " + said : string.Empty;
+
+    public bool VoiceSpeaking => _voice is { State: "Speaking" };
+
+    public string VoiceHealthText => _voice is null ? string.Empty : $"{_voice.Overall} · mic {_voice.Mic} · speaker {_voice.Speaker} · STT {_voice.Stt} · TTS {_voice.Tts} · wake {_voice.WakeWord}";
+
+    public Jarvis.Ipc.VoiceDto? Voice => _voice;
+
+    /// <summary>The runtime's voice state arrived (or changed). The shell only shows it.</summary>
+    public void SetVoice(Jarvis.Ipc.VoiceDto voice) => _ui.Post(() =>
+    {
+        _voice = voice;
+        Raise(nameof(Voice));
+        Raise(nameof(VoiceAvailable));
+        Raise(nameof(VoiceEnabled));
+        Raise(nameof(VoiceMuted));
+        Raise(nameof(VoiceSleeping));
+        Raise(nameof(VoiceTalking));
+        Raise(nameof(VoiceStateText));
+        Raise(nameof(VoiceLine));
+        Raise(nameof(VoiceSaid));
+        Raise(nameof(VoiceSpeaking));
+        Raise(nameof(VoiceHealthText));
+        UpdateOrb();
+    });
+
+    /// <summary>A voice button: enable, disable, sleep, mute, unmute, ptt-start, ptt-stop, stop-speaking, or set with "key=value".</summary>
+    public void VoiceCommand(string action, string? value = null) => _options.VoiceControl?.Send(action, value);
 
     /// <summary>True when personal memory is available, so the "About you" panel (and its import) is shown.</summary>
     public bool MemoryEnabled => _memory is not null;
@@ -925,6 +997,15 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             : running.Any(c => c.Phase == CommandPhase.WaitingApproval) ? OrbState.WaitingApproval
             : running.Any(c => c.Phase == CommandPhase.Executing) ? OrbState.Executing
             : running.Count > 0 ? OrbState.Thinking
+            : _voice is { Mode: not ("Off" or "Mute") } voice ? voice.State switch
+            {
+                "Listening" or "SpeechDetected" => OrbState.Listening,
+                "Transcribing" => OrbState.Transcribing,
+                "Speaking" => OrbState.Speaking,
+                "Thinking" => OrbState.Thinking,
+                "AwaitingApproval" => OrbState.WaitingApproval,
+                _ => OrbState.Idle,
+            }
             : OrbState.Idle;
         if (Orb == OrbState.Error)
         {

@@ -17,6 +17,7 @@
     <ProjectReference Include="..\Jarvis.Memory\Jarvis.Memory.csproj" />
     <ProjectReference Include="..\Jarvis.Scheduling\Jarvis.Scheduling.csproj" />
     <ProjectReference Include="..\Jarvis.Intelligence\Jarvis.Intelligence.csproj" />
+    <ProjectReference Include="..\Jarvis.Voice\Jarvis.Voice.csproj" />
     <ProjectReference Include="..\Jarvis.Infrastructure\Jarvis.Infrastructure.csproj" />
     <ProjectReference Include="..\Jarvis.Ipc\Jarvis.Ipc.csproj" />
     <ProjectReference Include="..\Jarvis.Shell\Jarvis.Shell.csproj" />

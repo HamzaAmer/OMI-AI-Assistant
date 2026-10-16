@@ -44,6 +44,12 @@ internal static class RuntimeCorrelation
     public static readonly AsyncLocal<string?> Current = new();
 }
 
+/// <summary>What the IPC service needs from the voice runtime: to pass a client's voice control on. The voice runtime itself lives beside it.</summary>
+public interface IVoiceHost
+{
+    void Command(string action, string? value);
+}
+
 /// <summary>
 /// Serves the Desktop (and any future local client) over the runtime's pipe. It owns no logic of its own: requests are handed to the
 /// same Brain, scheduler, approval authority and memory service the Telegram transport uses, and the Brain's lifecycle is mirrored as
@@ -69,6 +75,9 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _correlations = new(StringComparer.Ordinal);
     private readonly DateTimeOffset _started;
     private readonly Timer _progressTimer;
+    private readonly HashSet<string> _voiceCommands = new(StringComparer.Ordinal);
+    private IVoiceHost? _voice;
+    private VoiceDto? _voiceState;
     private string _telegram = TelegramStatus.NotConfigured.ToString();
     private string _provider = AiAvailability.Available.ToString();
     private IReadOnlyList<ProgressItemDto> _lastProgress = [];
@@ -175,6 +184,66 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
 
     public void AnnounceShutdown() => Publish(IpcEnvelope.Create(Msg.EvShutdown));
 
+    // ------------------------------------------------------------------ voice (a transport of this runtime, not of any client)
+
+    /// <summary>Connects the voice runtime: a client's voice controls reach it, and its state is shown to every client, now and later.</summary>
+    public void AttachVoice(IVoiceHost host)
+    {
+        lock (_gate)
+        {
+            _voice = host;
+        }
+    }
+
+    public void PublishVoice(VoiceDto state)
+    {
+        lock (_gate)
+        {
+            _voiceState = state;
+        }
+
+        Publish(IpcEnvelope.Create(Msg.EvVoice, state));
+    }
+
+    /// <summary>True for a command that came from the owner's voice (so an approval raised by it may be asked aloud).</summary>
+    public bool IsVoiceCommand(string commandId)
+    {
+        lock (_gate)
+        {
+            return _voiceCommands.Contains(commandId);
+        }
+    }
+
+    /// <summary>
+    /// Runs one spoken command through the SAME scheduler, Brain, local-first router and approvals as a typed one. It waits in the
+    /// scheduler like any command; the voice runtime holds no worker while it waits. Clients see it as a command with origin "voice".
+    /// </summary>
+    public Task<BrainReply> RunVoiceTurnAsync(string text, CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource<BrainReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var correlation = "voice-" + Guid.NewGuid().ToString("N")[..12];
+        _ = _parts.Scheduler.Submit(async token =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellationToken);
+            using var origin = CommandOrigin.Begin(CommandOrigin.Voice);
+            RuntimeCorrelation.Current.Value = correlation;
+            try
+            {
+                completion.TrySetResult(await _parts.Brain.RespondAsync(text, linked.Token));
+            }
+            catch (OperationCanceledException)
+            {
+                completion.TrySetCanceled(cancellationToken);
+            }
+            catch (Exception failure)
+            {
+                _log("voice command failed: " + failure.GetType().Name);
+                completion.TrySetResult(new BrainReply("The runtime could not complete that command.", false, true, null, 0) { Route = "error" });
+            }
+        });
+        return completion.Task;
+    }
+
     // ------------------------------------------------------------------ connections
 
     public async Task HandleConnectionAsync(IpcChannel channel, CancellationToken cancellationToken)
@@ -222,6 +291,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
             if (_parts.Agent is not null)
             {
                 client.Enqueue(IpcEnvelope.Create(Msg.EvAgent, AgentSnapshot()));
+            }
+
+            if (_voiceState is { } voiceState)
+            {
+                client.Enqueue(IpcEnvelope.Create(Msg.EvVoice, voiceState));
             }
 
             client.Enqueue(IpcEnvelope.Create(Msg.EvReplayBegin));
@@ -377,6 +451,25 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
                 case Msg.AgentBrief when _parts.Agent is { } briefAgent:
                     Reply(ToDto(briefAgent.Brief()));
                     break;
+                case Msg.VoiceCommand when request.Read<VoiceCommandBody>() is { } voice:
+                    {
+                        IVoiceHost? host;
+                        lock (_gate)
+                        {
+                            host = _voice;
+                        }
+
+                        if (host is null)
+                        {
+                            Reply(new AckReply(false, "Voice is not available in this runtime."));
+                            break;
+                        }
+
+                        host.Command(voice.Action, voice.Value);
+                        Reply(new AckReply(true));
+                        break;
+                    }
+
                 case Msg.Shutdown:
                     Reply(new AckReply(true));
                     _log("shutdown requested by a client");
@@ -438,6 +531,15 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         lock (_gate)
         {
             _running.Add(commandId);
+            if (string.Equals(origin, CommandOrigin.Voice, StringComparison.Ordinal))
+            {
+                _voiceCommands.Add(commandId);
+                if (_voiceCommands.Count > 200)
+                {
+                    _voiceCommands.Clear();
+                    _voiceCommands.Add(commandId);
+                }
+            }
         }
 
         Record(commandId, IpcEnvelope.Create(Msg.EvCommandStarted, new CommandStartedEvent(commandId, text, origin, RuntimeCorrelation.Current.Value)));

@@ -43,6 +43,9 @@ public static class CommandOrigin
 
     public const string Telegram = "telegram";
 
+    /// <summary>A command spoken to JARVIS (the voice runtime): it runs through the same Brain, scheduler and approvals as the rest.</summary>
+    public const string Voice = "voice";
+
     /// <summary>A command the runtime started itself because a schedule became due (never typed by the owner at that moment).</summary>
     public const string Scheduled = "scheduled";
 

@@ -17,7 +17,11 @@ public sealed class TelegramBotApi(string token, HttpClient? http = null) : ITel
         return [.. updates.Select(u => new TelegramUpdate(
             u.Id,
             u.Message is { } m
-                ? new TelegramMessage(m.From?.Id ?? 0, m.Chat.Id, m.Chat.Type == ChatType.Private, m.Text) { File = AttachmentOf(m) }
+                ? new TelegramMessage(m.From?.Id ?? 0, m.Chat.Id, m.Chat.Type == ChatType.Private, m.Text)
+                {
+                    File = AttachmentOf(m),
+                    Voice = m.Voice is { } v ? new TelegramVoice(v.FileId, v.FileUniqueId, v.Duration, v.FileSize ?? 0, v.MimeType) : null,
+                }
                 : null,
             u.CallbackQuery is { } c ? new TelegramCallback(c.Id, c.From.Id, c.Message?.Chat.Id ?? 0, c.Message?.Id ?? 0, c.Data) : null))];
     }
@@ -57,6 +61,49 @@ public sealed class TelegramBotApi(string token, HttpClient? http = null) : ITel
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         await _client.SendPhoto(chatId, InputFile.FromStream(stream, Path.GetFileName(path)), caption, cancellationToken: cancellationToken);
+    }
+
+    public async Task<byte[]> DownloadBytesAsync(string fileId, long maxBytes, CancellationToken cancellationToken)
+    {
+        await using var buffer = new BoundedMemoryStream(maxBytes);
+        await _client.GetInfoAndDownloadFile(fileId, buffer, cancellationToken);
+        return buffer.ToArray();
+    }
+
+    // A download that grows past the bound is cut off instead of filling memory.
+    private sealed class BoundedMemoryStream(long limit) : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Check(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Check(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Check(buffer.Length);
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Check(count);
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+
+        private void Check(int count)
+        {
+            if (Length + count > limit)
+            {
+                throw new IOException("The download is larger than allowed.");
+            }
+        }
     }
 
     public async Task DownloadFileAsync(string fileId, string destinationPath, CancellationToken cancellationToken)

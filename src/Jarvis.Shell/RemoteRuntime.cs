@@ -169,7 +169,7 @@ public sealed class StartupRegistration(string runKeyPath = @"Software\Microsoft
 /// approval authority, a status source, a memory panel and a progress source; every piece of state it shows lives in the runtime.
 /// It reconnects with bounded backoff, replays what a late connection missed, and never starts the runtime in a loop.
 /// </summary>
-public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IScheduleSource, IAgentSource, IAsyncDisposable
+public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IScheduleSource, IAgentSource, IVoiceControl, IAsyncDisposable
 {
     public const string OfflineMessage = "JARVIS runtime is offline. Reconnecting… · الـ Runtime غير متصل، جارٍ إعادة الاتصال.";
 
@@ -484,6 +484,9 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
                 }
 
                 break;
+            case Msg.EvVoice when message.Read<VoiceDto>() is { } voice:
+                VoiceChanged?.Invoke(voice);
+                break;
             case Msg.EvAgent when message.Read<AgentSnapshotDto>() is { } agent:
                 _agent = agent;
                 AgentChanged?.Invoke();
@@ -652,6 +655,22 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
         {
             return ToolResult.Error(OfflineMessage);
         }
+    }
+
+    // ------------------------------------------------------------------ voice controls
+
+    /// <summary>The runtime's voice state changed (or was replayed to this window on connect).</summary>
+    public event Action<VoiceDto>? VoiceChanged;
+
+    /// <summary>Sends a voice control without waiting: pressing push-to-talk must never block the window.</summary>
+    public void Send(string action, string? value = null)
+    {
+        if (_client is not { } client)
+        {
+            return;
+        }
+
+        _ = client.RequestAsync(Msg.VoiceCommand, new VoiceCommandBody(action, value), TimeSpan.FromSeconds(5)).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
     // ------------------------------------------------------------------ IAgentSource

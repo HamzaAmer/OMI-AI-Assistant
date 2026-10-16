@@ -421,6 +421,11 @@
         <!-- Composer -->
         <Border x:Name="ComposerBar" Grid.Row="2" Padding="22,12,22,16" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Background="{StaticResource PanelBrush}">
             <StackPanel>
+                <StackPanel Margin="0,0,0,6" Visibility="{Binding Core.VoiceAvailable, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="{Binding Core.VoiceStateText}" Style="{StaticResource Caption}" ToolTip="{Binding Core.VoiceHealthText}" />
+                    <TextBlock Text="{Binding Core.VoiceLine}" Style="{StaticResource Caption}" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Core.VoiceSaid}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
                 <ItemsControl ItemsSource="{Binding Composer.Attachments}" Margin="0,0,0,8">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -447,8 +452,17 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" FlowDirection="LeftToRight">
                         <Button Style="{StaticResource IconButton}" Content="&#xE723;" ToolTip="Attach a file" Click="OnAttach" />
-                        <Button Style="{StaticResource IconButton}" Content="&#xE720;" ToolTip="Voice (not available yet)" IsEnabled="False"
+                        <Button Style="{StaticResource IconButton}" Content="&#xE720;" ToolTip="Voice on / off" Click="OnVoiceToggle"
                                 Visibility="{Binding Core.VoiceAvailable, Converter={StaticResource BoolToVisibility}}" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE717;" ToolTip="Hold to talk (push-to-talk)"
+                                PreviewMouseLeftButtonDown="OnTalkDown" PreviewMouseLeftButtonUp="OnTalkUp" LostMouseCapture="OnTalkUp"
+                                Visibility="{Binding Core.VoiceEnabled, Converter={StaticResource BoolToVisibility}}" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE74F;" ToolTip="Mute / unmute the microphone" Click="OnVoiceMute"
+                                Visibility="{Binding Core.VoiceAvailable, Converter={StaticResource BoolToVisibility}}" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE71A;" ToolTip="Stop speaking" Click="OnVoiceStop"
+                                Visibility="{Binding Core.VoiceSpeaking, Converter={StaticResource BoolToVisibility}}" />
+                        <Button Style="{StaticResource IconButton}" Content="&#xE708;" ToolTip="Sleep (wake word only)" Click="OnVoiceSleep"
+                                Visibility="{Binding Core.VoiceEnabled, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
                     <Border Grid.Column="1" Background="{StaticResource BgBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="14" Margin="8,0" Padding="14,8">
                         <TextBox x:Name="ComposerBox" Text="{Binding Composer.Text, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap"

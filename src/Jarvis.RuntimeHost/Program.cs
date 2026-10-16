@@ -22,7 +22,7 @@ internal static class Program
             Environment.Exit(1);
         };
 
-        var app = RuntimeHostApp.Start(new RuntimeStartOptions { DataDirectory = dataDirectory }, out var problem);
+        var app = RuntimeHostApp.Start(new RuntimeStartOptions { DataDirectory = dataDirectory, LayerVoiceEnvironment = true }, out var problem);
         if (app is null)
         {
             log.Write("not started: " + problem);

@@ -93,6 +93,24 @@ internal sealed class ScriptedTelegram : ITelegramApi
 
     public Task AnswerCallbackAsync(string callbackId, string? text, CancellationToken cancellationToken) => Task.CompletedTask;
 
+    // ---- voice notes: a fake file source (nothing is downloaded from Telegram)
+    public byte[] VoiceBytes = [1, 2, 3, 4, 5, 6, 7, 8];
+    public Exception? DownloadFails;
+    public int Downloads;
+    public byte[]? LastDownloaded;
+
+    public Task<byte[]> DownloadBytesAsync(string fileId, long maxBytes, CancellationToken cancellationToken)
+    {
+        if (DownloadFails is not null)
+        {
+            throw DownloadFails;
+        }
+
+        Interlocked.Increment(ref Downloads);
+        LastDownloaded = (byte[])VoiceBytes.Clone();
+        return Task.FromResult(LastDownloaded);
+    }
+
     public Task SendTypingAsync(long chatId, CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
@@ -120,6 +138,12 @@ internal sealed class RuntimeFixture : IAsyncDisposable
     public readonly TaskCompletionSource ReleaseSlow = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public ToolRegistry Registry { get; set; } = null!;
+
+    /// <summary>Voice-note support of the Telegram transport in this test runtime (null: voice notes are not set up).</summary>
+    public TelegramVoiceNotes? VoiceNotes { get; set; }
+
+    /// <summary>Builds the voice transport for a test runtime (null: no voice). It receives the bridge the runtime binds to its IPC service.</summary>
+    public Func<VoiceBridge, VoiceRuntime>? VoiceFactory { get; set; }
 
     /// <summary>The durable scheduler of this runtime when it was started with scheduling (a manual clock in tests).</summary>
     public SchedulerService? Scheduler { get; set; }
@@ -182,7 +206,7 @@ internal sealed class RuntimeFixture : IAsyncDisposable
         var scheduler = new CommandScheduler(6);
         var brain = new BrainService(llm, Registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
         Memory = PersonalMemoryModule.Attach(Registry, brain, DatabasePath, new KeyedProtector(0x33));
-        Transport = new TelegramTransport(Api, Owner, brain, gate, store, Registry, TimeProvider.System, TextWriter.Null, scheduler);
+        Transport = new TelegramTransport(Api, Owner, brain, gate, store, Registry, TimeProvider.System, TextWriter.Null, scheduler, voiceNotes: VoiceNotes);
         var authority = new TelegramApprovalAuthority(gate);
         Authority = authority;
         RuntimeActivityChannel? desktopReminders = null;
@@ -216,12 +240,20 @@ internal sealed class RuntimeFixture : IAsyncDisposable
             Status = new FixedStatus(),
             Apps = new NoApps(),
         };
+        VoiceBridge? bridge = VoiceFactory is null ? null : new VoiceBridge(parts.Authority);
         App = RuntimeHostApp.Start(
             new RuntimeStartOptions
             {
                 DataDirectory = Directory,
                 PipeName = Pipe,
-                Build = new RuntimeBuild { Parts = parts, Telegram = polling ? Transport : null, DesktopReminders = desktopReminders },
+                Build = new RuntimeBuild
+                {
+                    Parts = parts,
+                    Telegram = polling ? Transport : null,
+                    DesktopReminders = desktopReminders,
+                    Voice = bridge is null ? null : VoiceFactory!(bridge),
+                    VoiceBridge = bridge,
+                },
             },
             out _);
         return App;

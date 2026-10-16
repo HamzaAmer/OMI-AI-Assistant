@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Jarvis.Brain;
 using Jarvis.Infrastructure.Computer;
+using Jarvis.Voice;
 
 namespace Jarvis.Infrastructure.Telegram;
 
@@ -30,7 +31,8 @@ public sealed class TelegramTransport(
     TimeProvider time,
     TextWriter log,
     CommandScheduler? scheduler = null,
-    ComputerControl? computer = null)
+    ComputerControl? computer = null,
+    TelegramVoiceNotes? voiceNotes = null)
 {
     private readonly CommandScheduler _scheduler = scheduler ?? new CommandScheduler();
 
@@ -146,7 +148,7 @@ public sealed class TelegramTransport(
     {
         if (update.Message is { } message)
         {
-            await HandleMessageAsync(message, cancellationToken);
+            await HandleMessageAsync(message, update.UpdateId, cancellationToken);
         }
         else if (update.Callback is { } callback)
         {
@@ -154,7 +156,7 @@ public sealed class TelegramTransport(
         }
     }
 
-    private async Task HandleMessageAsync(TelegramMessage message, CancellationToken cancellationToken)
+    private async Task HandleMessageAsync(TelegramMessage message, long updateId, CancellationToken cancellationToken)
     {
         // Authorization is the numeric sender id in the owner's private chat. Usernames and display names are never looked at.
         if (message.UserId != ownerUserId || !message.IsPrivate || message.ChatId != ownerUserId)
@@ -162,7 +164,14 @@ public sealed class TelegramTransport(
             return;
         }
 
-        // A file the owner sends goes to the controlled inbox. Voice, stickers and the like have no text and are ignored.
+        // A voice note is transcribed by the same speech provider as the microphone and then handled exactly like typed text.
+        if (message.Voice is { } voice)
+        {
+            await HandleVoiceNoteAsync(voice, updateId, cancellationToken);
+            return;
+        }
+
+        // A file the owner sends goes to the controlled inbox. Stickers and the like have no text and are ignored.
         if (message.File is { } attachment)
         {
             await ReceiveFileAsync(attachment, cancellationToken);
@@ -183,6 +192,124 @@ public sealed class TelegramTransport(
 
         // Accepted at once. Typing in a message never answers an approval; only the buttons do.
         log.WriteLine("Telegram command submitted.");
+        var command = _scheduler.Submit(token => RunCommandAsync(text, token));
+        using var link = cancellationToken.Register(command.Cancel);
+        await command.Completion;
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private readonly object _voiceGate = new();
+    private readonly HashSet<string> _voiceSeen = new(StringComparer.Ordinal);
+    private readonly Queue<string> _voiceOrder = new();
+
+    // The same voice note (a Telegram redelivery of the update, or the same file again) is transcribed and executed once.
+    private bool FirstTimeSeen(long updateId, string uniqueId)
+    {
+        lock (_voiceGate)
+        {
+            var keys = new[] { "u" + updateId, "f" + uniqueId };
+            if (keys.Any(_voiceSeen.Contains))
+            {
+                return false;
+            }
+
+            foreach (var key in keys)
+            {
+                _voiceSeen.Add(key);
+                _voiceOrder.Enqueue(key);
+            }
+
+            while (_voiceOrder.Count > 512)
+            {
+                _voiceSeen.Remove(_voiceOrder.Dequeue());
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// A voice note: bounded download into memory, one transcription by the shared speech provider, the shared speech lexicon, then
+    /// the SAME command path as a typed message (local router first, tools, policy, Telegram approvals). The audio is cleared at once.
+    /// Every failure is answered with a short fixed sentence; no provider text, path or exception detail is ever sent.
+    /// </summary>
+    private async Task HandleVoiceNoteAsync(TelegramVoice voice, long updateId, CancellationToken cancellationToken)
+    {
+        if (voiceNotes is null)
+        {
+            await api.SendTextAsync(ownerUserId, "ما قدرتش نفهم الرسالة الصوتية حالياً.", null, cancellationToken);
+            return;
+        }
+
+        if (!FirstTimeSeen(updateId, voice.UniqueId))
+        {
+            return;
+        }
+
+        if (voice.Size > voiceNotes.MaxBytes || voice.DurationSeconds > voiceNotes.MaxSeconds)
+        {
+            await api.SendTextAsync(ownerUserId, "الرسالة الصوتية طويلة جداً. ابعتها أقصر (حتى دقيقتين).", null, cancellationToken);
+            return;
+        }
+
+        byte[] audio;
+        try
+        {
+            audio = await api.DownloadBytesAsync(voice.FileId, voiceNotes.MaxBytes, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            await api.SendTextAsync(ownerUserId, "ما قدرتش نحمل الرسالة الصوتية. حاول مرة ثانية.", null, cancellationToken);
+            return;
+        }
+
+        string text;
+        try
+        {
+            if (audio.Length == 0 || audio.Length > voiceNotes.MaxBytes)
+            {
+                await api.SendTextAsync(ownerUserId, "ما قدرتش نحمل الرسالة الصوتية. حاول مرة ثانية.", null, cancellationToken);
+                return;
+            }
+
+            var heard = await voiceNotes.Stt.TranscribeFileAsync(
+                audio, "voice.ogg", string.IsNullOrWhiteSpace(voice.MimeType) ? "audio/ogg" : voice.MimeType, new SttOptions(voiceNotes.Language), cancellationToken);
+            text = voiceNotes.Lexicon.Apply(heard.Text).Trim();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception failure)
+        {
+            log.WriteLine("Telegram voice note could not be transcribed (" + VoiceFailureText.Log(failure) + ").");
+            await api.SendTextAsync(
+                ownerUserId,
+                VoiceFailureText.KindOf(failure) == VoiceFailureKind.UnsupportedAudio
+                    ? "صيغة الرسالة الصوتية غير مدعومة حالياً."
+                    : "ما قدرتش نفهم الرسالة الصوتية حالياً. حاول مرة ثانية بعد شوية.",
+                null,
+                cancellationToken);
+            return;
+        }
+        finally
+        {
+            Array.Clear(audio);
+        }
+
+        if (text.Length == 0)
+        {
+            await api.SendTextAsync(ownerUserId, "ما سمعت شي واضح في الرسالة الصوتية.", null, cancellationToken);
+            return;
+        }
+
+        log.WriteLine("Telegram voice note transcribed and submitted.");
+        // The words that were heard are shown back in the owner private chat, so a misheard command is never a surprise.
+        await api.SendTextAsync(ownerUserId, "🎙 " + text, null, cancellationToken);
         var command = _scheduler.Submit(token => RunCommandAsync(text, token));
         using var link = cancellationToken.Register(command.Cancel);
         await command.Completion;

@@ -71,6 +71,11 @@ public sealed class RuntimeBuild : IDisposable
 
     public IDisposable? Resources { get; init; }
 
+    /// <summary>The voice transport (microphone, speech providers, speaker). Null when voice is switched off for this runtime.</summary>
+    public VoiceRuntime? Voice { get; init; }
+
+    public VoiceBridge? VoiceBridge { get; init; }
+
     /// <summary>The local reminder sink the IPC service attaches itself to.</summary>
     public RuntimeActivityChannel? DesktopReminders { get; init; }
 
@@ -83,7 +88,7 @@ public sealed class RuntimeBuild : IDisposable
 /// <summary>Builds the production runtime: the same pieces the Telegram host used, in the one authoritative process.</summary>
 public static class RuntimeComposition
 {
-    public static RuntimeBuild Build(Func<string, string?> env, string dataDirectory, Action<string> log)
+    public static RuntimeBuild Build(Func<string, string?> env, string dataDirectory, Action<string> log, bool layerVoiceEnvironment = false)
     {
         log("startup: configuration");
         _ = Task.Run(ApplicationCatalog.Default.Refresh);
@@ -149,10 +154,23 @@ public static class RuntimeComposition
         agentEnvironment.Memory = () => memory;
         brain.AgentContext = new AgentContextAdapter(agent);
 
+        // A voice note sent to the Telegram bot uses the SAME speech provider configuration and the SAME lexicon as the microphone.
+        TelegramVoiceNotes? voiceNotes = null;
+        Jarvis.Voice.SpeechLexicon? lexicon = null;
+        if (env("JARVIS_VOICE_DISABLED") != "1")
+        {
+            var noteEnvironment = layerVoiceEnvironment ? Jarvis.Infrastructure.Voice.VoiceEnvironment.Layered(env) : env;
+            lexicon = new Jarvis.Voice.SpeechLexicon(Path.Combine(dataDirectory, "voice-lexicon.json"));
+            voiceNotes = new TelegramVoiceNotes(
+                new Jarvis.Infrastructure.Voice.ConfiguredSttProvider(() => Jarvis.Infrastructure.Voice.VoiceProviderSettings.Load(noteEnvironment), http),
+                lexicon,
+                Jarvis.Infrastructure.Voice.VoiceSettingsStore.Load(dataDirectory).Language);
+        }
+
         TelegramTransport? transport = null;
         if (api is not null && telegramGate is not null && store is not null)
         {
-            transport = new TelegramTransport(api, owner, brain, telegramGate, store, registry, TimeProvider.System, new RuntimeLogWriter(log), scheduler, computer);
+            transport = new TelegramTransport(api, owner, brain, telegramGate, store, registry, TimeProvider.System, new RuntimeLogWriter(log), scheduler, computer, voiceNotes);
             observed.Executed += transport.OnExecutedAsync;
         }
 
@@ -180,7 +198,33 @@ public static class RuntimeComposition
             Progress = computer.Progress,
             RunQuickTool = (tool, json, ct) => RunLowRiskAsync(registry, tool, json, ct),
         };
-        var result = new RuntimeBuild { Parts = parts, Telegram = transport, Resources = http, DesktopReminders = desktopReminders };
+        // Voice is a transport of this runtime, like Telegram. It is built idle: nothing listens until the owner turns it on, and a
+        // missing speech key or microphone makes only voice unavailable.
+        VoiceBridge? voiceBridge = null;
+        VoiceRuntime? voice = null;
+        if (env("JARVIS_VOICE_DISABLED") != "1")
+        {
+            try
+            {
+                voiceBridge = new VoiceBridge(authority);
+                // The voice keys are also looked up in the user and machine environment of Windows, so a key set after the runtime
+                // (or its launcher) started is still found. Tests pass their own environment and never reach the real one.
+                var voiceEnvironment = layerVoiceEnvironment ? Jarvis.Infrastructure.Voice.VoiceEnvironment.Layered(env) : env;
+                voice = VoiceRuntime.Create(voiceEnvironment, dataDirectory, http, voiceBridge, log);
+                if (lexicon is not null)
+                {
+                    voiceBridge.UseLexicon(lexicon);
+                }
+            }
+            catch (Exception failure)
+            {
+                log("voice: unavailable (" + failure.GetType().Name + ")");
+                voice = null;
+                voiceBridge = null;
+            }
+        }
+
+        var result = new RuntimeBuild { Parts = parts, Telegram = transport, Resources = http, DesktopReminders = desktopReminders, Voice = voice, VoiceBridge = voiceBridge };
         holder.Target = result;
         return result;
     }
@@ -255,6 +299,9 @@ public sealed class RuntimeStartOptions
     /// <summary>Overrides the pipe name (tests use their own so they never touch a real runtime).</summary>
     public string? PipeName { get; init; }
 
+    /// <summary>True for the real host: voice keys are also read from the user and machine environment of Windows.</summary>
+    public bool LayerVoiceEnvironment { get; init; }
+
     /// <summary>A prepared runtime (tests). When null the production composition is built from the environment.</summary>
     public RuntimeBuild? Build { get; init; }
 }
@@ -310,7 +357,7 @@ public sealed class RuntimeHostApp : IAsyncDisposable
         log("startup: begin (protocol " + IpcProtocol.Version + ")");
         try
         {
-            var build = options.Build ?? RuntimeComposition.Build(options.Environment, options.DataDirectory, log);
+            var build = options.Build ?? RuntimeComposition.Build(options.Environment, options.DataDirectory, log, options.LayerVoiceEnvironment);
             var service = new RuntimeIpcService(build.Parts, log);
             build.ProviderSink = service.NoteProviderLine;
             if (build.DesktopReminders is { } reminders)
@@ -341,6 +388,7 @@ public sealed class RuntimeHostApp : IAsyncDisposable
             }
 
             server.Start();
+            build.Voice?.Attach(service, build.VoiceBridge);
             build.Parts.Schedules?.Start();
             service.RaiseAgentNotices();
             log("startup: ready");
@@ -418,6 +466,12 @@ public sealed class RuntimeHostApp : IAsyncDisposable
         _service.AnnounceShutdown();
         await _server.DisposeAsync();
         await _cancel.CancelAsync();
+        if (_build.Voice is { } voice)
+        {
+            // The microphone is released first; a voice turn that is still running is simply abandoned with the scheduler.
+            await voice.StopAsync();
+        }
+
         try
         {
             if (_build.Parts.Schedules is { } schedules)
@@ -437,6 +491,7 @@ public sealed class RuntimeHostApp : IAsyncDisposable
         }
 
         _service.Dispose();
+        _build.Voice?.Dispose();
         _build.Dispose();
         _cancel.Dispose();
         _lock.Dispose();

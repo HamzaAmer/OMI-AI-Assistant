@@ -260,6 +260,8 @@ public sealed class CommandViewModel : Observable
 
     public bool FromTelegram => Origin == "telegram";
 
+    public bool FromVoice => Origin == "voice";
+
     public DateTimeOffset StartedAt { get; }
 
     /// <summary>Internal Brain command id. Never displayed.</summary>

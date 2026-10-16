@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Jarvis.Voice;
 
 namespace Jarvis.Infrastructure.Telegram;
 
@@ -60,13 +61,25 @@ public sealed record TelegramMessage(long UserId, long ChatId, bool IsPrivate, s
 {
     /// <summary>A document or photo the sender attached, if any.</summary>
     public TelegramFile? File { get; init; }
+
+    /// <summary>A voice note (the voice property of a Bot API message: OGG/Opus), if the sender recorded one.</summary>
+    public TelegramVoice? Voice { get; init; }
 }
+
+/// <summary>Metadata of a Telegram voice note. The audio itself is fetched by <see cref="FileId"/> only when the note is accepted.</summary>
+public sealed record TelegramVoice(string FileId, string UniqueId, int DurationSeconds, long Size, string? MimeType);
 
 public sealed record TelegramFile(string FileId, string FileName, long Size);
 
 public sealed record TelegramCallback(string Id, long UserId, long ChatId, int MessageId, string? Data);
 
 public sealed record TelegramButton(string Text, string Data);
+
+/// <summary>
+/// What the Telegram transport needs to understand a voice note: the shared speech-to-text provider (never ElevenLabs directly), the
+/// shared speech lexicon, the language hint and the size and length bounds that keep one note to one bounded request.
+/// </summary>
+public sealed record TelegramVoiceNotes(IFileSttProvider Stt, SpeechLexicon Lexicon, string Language = "auto", long MaxBytes = 5 * 1024 * 1024, int MaxSeconds = 120);
 
 /// <summary>The small slice of Telegram JARVIS uses. The real client wraps Telegram.Bot; tests use a fake. No token or user data is logged by it.</summary>
 public interface ITelegramApi
@@ -87,6 +100,13 @@ public interface ITelegramApi
         throw new NotSupportedException();
 
     Task SendPhotoAsync(long chatId, string path, string? caption, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    /// <summary>
+    /// Downloads a file the owner sent into memory (by Telegram file id only, never a URL), refusing more than <paramref name="maxBytes"/>.
+    /// Nothing is written to disk.
+    /// </summary>
+    Task<byte[]> DownloadBytesAsync(string fileId, long maxBytes, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
     /// <summary>Downloads a file the owner sent to <paramref name="destinationPath"/>.</summary>

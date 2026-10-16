@@ -22,6 +22,7 @@ public static class RemoteShell
                 MemoryPanel = runtime,
                 Schedules = runtime,
                 AgentSource = runtime,
+                VoiceControl = runtime,
                 RunTool = runtime.RunQuickAsync,
             });
 
@@ -31,6 +32,7 @@ public static class RemoteShell
         runtime.TelegramChanged += status =>
             core.SetTelegram(Enum.TryParse<TelegramStatus>(status, out var parsed) ? parsed : TelegramStatus.NotConfigured);
         runtime.ProviderLine += core.NoteProviderLine;
+        runtime.VoiceChanged += core.SetVoice;
         core.Start();
         runtime.Start();
         return (core, runtime);

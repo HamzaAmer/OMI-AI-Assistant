@@ -154,6 +154,44 @@ public class LocalRoutingFixTests
     }
 
     [Theory]
+    [InlineData("من أنا أكلم؟")]
+    [InlineData("من أنت؟")]
+    [InlineData("مين انت")]
+    [InlineData("شن اسمك؟")]
+    [InlineData("who are you?")]
+    [InlineData("what is your name")]
+    [InlineData("who am I talking to?")]
+    public void Questions_about_the_assistant_are_answered_locally_with_the_one_product_identity(string utterance)
+    {
+        var intent = new LocalIntentRouter().TryRoute(utterance);
+
+        Assert.NotNull(intent);
+        Assert.True(intent!.DirectSucceeds);
+        Assert.Contains("JARVIS", intent.DirectAnswer!);
+        Assert.DoesNotContain("نيوترون", intent.DirectAnswer!);
+        Assert.DoesNotContain("neutron", intent.DirectAnswer!, StringComparison.OrdinalIgnoreCase);
+        var arabic = utterance.Any(c => c is >= '؀' and <= 'ۿ');
+        Assert.Equal(arabic ? AssistantIdentity.IntroArabic : AssistantIdentity.IntroEnglish, intent.DirectAnswer);
+    }
+
+    [Theory]
+    [InlineData("من أنا؟")]
+    [InlineData("who am I?")]
+    public void Who_am_i_is_about_the_owner_and_is_not_answered_with_the_assistant_identity(string utterance)
+    {
+        Assert.Null(new LocalIntentRouter().TryRoute(utterance)?.DirectAnswer);
+    }
+
+    [Fact]
+    public void The_model_prompt_and_the_local_answer_share_one_identity_source()
+    {
+        Assert.StartsWith("You are JARVIS", BrainService.SystemPrompt);
+        Assert.Contains(AssistantIdentity.PromptRule, BrainService.SystemPrompt);
+        Assert.Equal("أنا JARVIS، مساعدك الشخصي.", AssistantIdentity.IntroArabic);
+        Assert.Equal("I'm JARVIS, your personal assistant.", AssistantIdentity.IntroEnglish);
+    }
+
+    [Theory]
     [InlineData("ابعت رسالة واتساب لأحمد")]
     [InlineData("send an email to Ahmed")]
     public void A_clearly_unsupported_operation_gets_a_local_answer_instead_of_a_model_call(string utterance)

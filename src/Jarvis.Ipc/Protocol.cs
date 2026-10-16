@@ -46,6 +46,7 @@ public static class Msg
     public const string MemoryDiscard = "memory.discard";
     public const string MemoryForget = "memory.forget";
     public const string Shutdown = "shutdown";
+    public const string VoiceCommand = "voice.command";
     public const string Schedules = "schedules.list";
     public const string ScheduleAct = "schedules.act";
     public const string Agent = "agent.snapshot";
@@ -73,6 +74,7 @@ public static class Msg
     public const string EvReminder = "ev.reminder";
     public const string EvAgent = "ev.agent";
     public const string EvAgentNotice = "ev.agent.notice";
+    public const string EvVoice = "ev.voice";
 }
 
 /// <summary>One framed message: protocol version, type, an optional request id and a JSON body.</summary>
@@ -186,3 +188,44 @@ public sealed record AgentSnapshotDto(
 
 /// <summary>One proactive notice (throttled by the runtime: never repeated within a day, a small daily budget).</summary>
 public sealed record AgentNoticeEvent(string Text);
+
+// ---- voice (the runtime owns the microphone, the speech providers and the speaker; a client only displays and sends controls)
+
+/// <summary>A voice control from a client: enable, disable, sleep, wake, mute, unmute, ptt-start, ptt-stop, stop-speaking, or set (Value "key=value").</summary>
+public sealed record VoiceCommandBody(string Action, string? Value = null);
+
+/// <summary>
+/// The voice runtime's state for a client's display and settings. It carries a short snippet of what was heard and said (only if the
+/// owner allows it), health names, sanitized latencies and device names. It never carries audio, keys or provider endpoints.
+/// </summary>
+public sealed record VoiceDto(
+    bool Available,
+    string State,
+    string Mode,
+    string Overall,
+    string WakeWord,
+    string Vad,
+    string Stt,
+    string Tts,
+    string Mic,
+    string Speaker,
+    string WakePhrase,
+    string? Heard,
+    string? Said,
+    string? Notice,
+    bool MicActive,
+    bool PushToTalk,
+    string? Microphone,
+    string? SpeakerName,
+    string Language,
+    bool WakeWordEnabled,
+    long WakeMs,
+    long SttMs,
+    long BrainMs,
+    long TtsFirstAudioMs,
+    long TurnMs,
+    long BargeInMs,
+    int Turns,
+    int Interruptions,
+    IReadOnlyList<string> Microphones,
+    IReadOnlyList<string> Speakers);

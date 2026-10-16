@@ -57,6 +57,12 @@ public sealed class DirectSubmitter : ICommandSubmitter
     }
 }
 
+/// <summary>The voice controls a client can send to the runtime (enable, mute, push-to-talk...). The runtime owns the voice itself.</summary>
+public interface IVoiceControl
+{
+    void Send(string action, string? value = null);
+}
+
 public sealed record ProgressInfo(string Id, string Verb, string? CommandId, int Percent, string Text);
 
 public interface IProgressSource
@@ -154,7 +160,8 @@ public interface IAgentSource
 /// <summary>Answers "can this command's result go over the chat?": a command that came from the desktop is answered on the desktop.</summary>
 public sealed class OriginAwareDelivery(IOwnerDelivery inner) : IOwnerDelivery
 {
-    public bool CanDeliver => inner.CanDeliver && CommandOrigin.Current != CommandOrigin.Desktop;
+    // A command from the desktop or from the owner's voice is answered where the owner is (the desktop), not sent over Telegram.
+    public bool CanDeliver => inner.CanDeliver && CommandOrigin.Current != CommandOrigin.Desktop && CommandOrigin.Current != CommandOrigin.Voice;
 
     public long MaxFileBytes => inner.MaxFileBytes;
 

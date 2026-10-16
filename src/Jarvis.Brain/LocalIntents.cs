@@ -33,6 +33,9 @@ public sealed record LocalIntent(string Name, string Tool, string ArgumentsJson,
     /// the model is not asked, because the command was understood and only its value is unusable.
     /// </summary>
     public string? DirectAnswer { get; init; }
+
+    /// <summary>True when the direct answer is a successful result (an identity answer); a refused value is not.</summary>
+    public bool DirectSucceeds { get; init; }
 }
 
 public interface ILocalIntentRouter
@@ -161,6 +164,14 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             (_, ar) => Power("sleep", ar));
         Add($@"(?:(?:اقفل|قفل|لوك) {Machine}|lock {Machine})",
             (_, ar) => Power("lock", ar));
+
+        // ---- who is the assistant (the product identity, never left to a model)
+        Add(@"(?:(?:من|مين|منو|شنو|شن|ايش|وش) (?:انت|انتي|حضرتك)|انت (?:مين|من|منو|شنو|شن)|(?:ما|شن|شنو|ايش|وش) (?:هو |هي )?(?:اسمك|اسم حضرتك)|اسمك (?:ايه|شنو|شن|ايش|وش|مين)|(?:من|مين|منو) (?:انا )?(?:اكلم|اتكلم معه|اكلمه|اتحدث معه|هذا)|مع (?:من|مين|منو) (?:انا )?(?:اتكلم|اكلم|اتحدث)|عرف(?:ني)? (?:علي |على |ب)?نفسك|who are you|who is this|what are you|what is your name|whats your name|what s your name|who am i (?:talking|speaking) (?:to|with)|who is (?:this|speaking)|introduce yourself|tell me who you are)",
+            (_, ar) => new LocalIntent("identity", "get_system_controls", "{}", _ => string.Empty)
+            {
+                DirectAnswer = ar ? AssistantIdentity.IntroArabic : AssistantIdentity.IntroEnglish,
+                DirectSucceeds = true,
+            });
 
         // ---- clearly unsupported local operations: a plain local answer instead of sending nonsense to a model (nothing is executed)
         Add(@"(?:(?:ابعت|ابعتلي|ارسل|ارسلي)(?: لي)? .*(?:واتساب|واتس اب|whatsapp|ايميل|email|sms|رساله نصيه)(?: .*)?|send (?:an? )?(?:whatsapp|email|e-mail|sms|text message)(?: .*)?)",

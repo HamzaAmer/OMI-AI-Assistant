@@ -60,7 +60,8 @@ public sealed class BrainService
     public const string StepUnavailable = "AI provider temporarily unavailable · الاتصال بخدمة الذكاء الاصطناعي غير متاح حالياً.";
 
     public const string SystemPrompt =
-        "You are JARVIS, a personal assistant on the owner's Windows computer. Reply briefly in the owner's language (Arabic or English). " +
+        "You are " + AssistantIdentity.Name + ", a personal assistant on the owner's Windows computer. " + AssistantIdentity.PromptRule +
+        "Reply briefly in the owner's language (Arabic or English). " +
         "Chat and answer general questions without tools. Act on the computer only through the tools you are given, and for facts about " +
         "the computer call a tool instead of guessing. Inspection tools are safe. For tools that change something just call the tool: " +
         "the application decides whether the owner must approve, asks them, and returns the result. Never claim an action happened unless " +
@@ -215,7 +216,7 @@ public sealed class BrainService
         {
             if (intent.DirectAnswer is { } direct)
             {
-                return (direct, false);
+                return (direct, intent.DirectSucceeds);
             }
 
             if (_registry.Validate(new ToolCall("local", intent.Tool, intent.ArgumentsJson)) is not ToolValidation.Valid valid)
