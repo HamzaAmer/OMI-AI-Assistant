@@ -141,17 +141,25 @@ public static class RuntimeComposition
         var holder = new RuntimeBuildHolder();
         ILlmClient llm = new UnavailableLlm();
         var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        if (LlmSettings.TryLoadChain(env, out var chain, out _))
+        // The real host also reads the user and machine environment of Windows, so a key set after the launcher started is still found.
+        var llmEnvironment = layerVoiceEnvironment ? Jarvis.Infrastructure.Voice.VoiceEnvironment.Layered(env) : env;
+        if (LlmSettings.TryLoadChain(llmEnvironment, out var chain, out var chainProblem))
         {
-            log("startup: providers");
+            log("startup: providers (" + string.Join(", ", chain.Select(s => s.Provider.ToString().ToLowerInvariant() + "/" + s.Model)) + "; keys present)");
             llm = new BoundedLlmClient(
                 LlmClientFactory.CreateChain(chain, settings => LlmClientFactory.Create(http, settings), line => holder.Sink(line)), 2);
+        }
+        else
+        {
+            // Variable names only (never a value): why no text model is available.
+            log("startup: providers not configured (" + chainProblem + ")");
         }
 
         var brain = new BrainService(llm, registry, new SlotReleasingApprovalGate(gate)) { LocalRouter = new LocalIntentRouter() };
         brain.Timing += timing => log(timing.ToLine());
         var memory = PersonalMemoryModule.Attach(registry, brain, runtime.DatabasePath);
         agentEnvironment.Memory = () => memory;
+        log("startup: " + brain.ToolCatalog.ToLine());
         brain.AgentContext = new AgentContextAdapter(agent);
 
         // A voice note sent to the Telegram bot uses the SAME speech provider configuration and the SAME lexicon as the microphone.

@@ -53,6 +53,208 @@ public class BrainTests
             (_, _) => throw new InvalidOperationException("secret internal detail"), _ => "broken"),
     ]);
 
+    [Theory]
+    [InlineData("اشرح باختصار ما هو المعالج CPU")]
+    [InlineData("اشرح لي باختصار كيف يعمل المعالج CPU")]
+    [InlineData("Explain how a CPU works")]
+    [InlineData("What is the difference between RAM and ROM?")]
+    public async Task A_plain_knowledge_question_is_sent_without_tool_schemas_and_without_a_selector_call(string question)
+    {
+        var llm = new FakeLlm(_ => Say("answer"));
+        var brain = new BrainService(llm, Registry(new Counters()), new FakeGate(_ => true));
+
+        var reply = await brain.RespondAsync(question);
+
+        Assert.Equal("answer", reply.Text);
+        Assert.Empty(llm.Tools!);
+        Assert.Single(llm.Seen);
+    }
+
+    [Fact]
+    public async Task An_unclear_request_is_classified_by_a_tiny_selector_that_sees_no_schemas_then_gets_only_the_chosen_family()
+    {
+        var llm = new FakeLlm(m => m.Count == 2 ? Say("{\"needs_tools\": true, \"families\": [\"files\", \"files\", \"bogus\"]}") : Say("done"));
+        var brain = new BrainService(llm, BigRegistry(), new FakeGate(_ => true));
+
+        await brain.RespondAsync("اعمل لي الشي اللي تكلمنا عنه");
+
+        var selector = llm.Seen[0];
+        Assert.Equal(ChatRole.System, selector[0].Role);
+        Assert.DoesNotContain("ParametersSchema", selector[0].Content);
+        Assert.Equal(2, llm.Seen.Count);
+        Assert.Equal(["fs_list"], llm.Tools!.Select(t => t.Name));
+    }
+
+    [Theory]
+    [InlineData("not json at all")]
+    [InlineData("{\"needs_tools\": true}")]
+    [InlineData("{\"needs_tools\": true, \"families\": [\"drop_table\"]}")]
+    public async Task A_selector_that_fails_never_lets_the_model_pretend_an_action_was_done(string selectorAnswer)
+    {
+        var llm = new FakeLlm(_ => Say(selectorAnswer), _ => Say("Done, I deleted everything."));
+        var brain = new BrainService(llm, BigRegistry(), new FakeGate(_ => true));
+
+        var reply = await brain.RespondAsync("اعمل لي الشي اللي تكلمنا عنه");
+
+        Assert.Equal(BrainService.PlanningUnavailableArabic, reply.Text);
+        Assert.Single(llm.Seen);
+        Assert.Equal(0, reply.ToolCallsHandled);
+        Assert.DoesNotContain("Done", reply.Text);
+    }
+
+    [Fact]
+    public async Task A_selector_that_fails_for_an_informational_request_may_answer_in_words_without_tools()
+    {
+        var llm = new FakeLlm(_ => Say("garbage"), _ => Say("You're welcome."));
+        var brain = new BrainService(llm, BigRegistry(), new FakeGate(_ => true));
+
+        var reply = await brain.RespondAsync("thank you very much");
+
+        Assert.Equal("You're welcome.", reply.Text);
+        Assert.Empty(llm.Tools!);
+    }
+
+    [Fact]
+    public async Task A_family_that_alone_exceeds_the_budget_is_never_sent_and_an_action_is_not_pretended()
+    {
+        var llm = new FakeLlm(_ => Say("done"));
+        var brain = new BrainService(llm, BigRegistry(filesSize: ToolFamilies.SchemaBudgetCharacters + 500), new FakeGate(_ => true));
+
+        var reply = await brain.RespondAsync("delete the file");
+
+        Assert.Equal(BrainService.PlanningUnavailableEnglish, reply.Text);
+        Assert.Empty(llm.Seen);
+    }
+
+    [Fact]
+    public void The_selector_output_is_validated()
+    {
+        Assert.Empty(ToolFamilies.ParseSelection("{\"needs_tools\": false, \"families\": [\"files\"]}")!);
+        Assert.Equal(["files", "browser"], ToolFamilies.ParseSelection("```json\n{\"needs_tools\": true, \"families\": [\"files\", \"files\", \"browser\", \"drop_table\"]}\n```")!.Select(f => f.Id));
+        Assert.Equal(3, ToolFamilies.ParseSelection("{\"needs_tools\": true, \"families\": [\"files\",\"memory\",\"browser\",\"windows_ui\",\"pc_controls\"]}")!.Count);
+        Assert.Empty(ToolFamilies.ParseSelection("{\"needs_tools\": true, \"families\": [\"scheduling\"]}")!);
+        Assert.Null(ToolFamilies.ParseSelection("{\"families\": [\"files\"]}"));
+        Assert.Null(ToolFamilies.ParseSelection("{\"needs_tools\": \"yes\"}"));
+        Assert.Null(ToolFamilies.ParseSelection("sorry"));
+        Assert.Null(ToolFamilies.ParseSelection(null));
+    }
+
+    private static string Families(string request) => string.Join(",", ToolFamilies.Classify(request).Select(f => f.Id));
+
+    [Theory]
+    [InlineData("أكبر الملفات", "files")]
+    [InlineData("شن أكبر الملفات في Downloads؟", "files")]
+    [InlineData("اعرض أكبر 10 ملفات", "files")]
+    [InlineData("اعرض أكبر ملف في المجلد", "files")]
+    [InlineData("كبر النافذة", "windows_ui")]
+    [InlineData("كبر نافذة Chrome", "windows_ui")]
+    [InlineData("صغر النافذة", "windows_ui")]
+    [InlineData("maximize the window", "windows_ui")]
+    [InlineData("ارفع الصوت", "pc_controls")]
+    [InlineData("نقص ضي الشاشة 15%", "pc_controls")]
+    [InlineData("take a screenshot", "pc_controls")]
+    [InlineData("كم البطارية", "system_status")]
+    [InlineData("show me the cpu usage", "system_status")]
+    [InlineData("افتح الحاسبة", "applications")]
+    [InlineData("افتح موقع microsoft.com في المتصفح", "applications,browser")]
+    [InlineData("Open the browser and find the official .NET 10 documentation.", "applications,browser")]
+    [InlineData("دور في الصفحة على كلمة السعر", "browser")]
+    [InlineData("go to this website and read the page", "browser")]
+    [InlineData("تذكر أن اسم أخي سالم", "memory")]
+    [InlineData("remember that my router is in the hall", "memory")]
+    public void Cues_are_whole_words_so_an_arabic_comparative_is_not_a_verb(string request, string expected)
+    {
+        var got = Families(request).Split(',', StringSplitOptions.RemoveEmptyEntries).Order();
+        Assert.Equal(expected.Split(',').Order(), got);
+    }
+
+    [Theory]
+    [InlineData("أكبر الملفات")]
+    [InlineData("شن أكبر الملفات في Downloads؟")]
+    [InlineData("اعرض أكبر 10 ملفات")]
+    public void The_largest_files_never_reach_the_window_family(string request) => Assert.DoesNotContain("windows_ui", Families(request));
+
+    [Theory]
+    [InlineData("profile settings", "files")]
+    [InlineData("apple pie recipe", "applications")]
+    [InlineData("what is a typeface", "windows_ui")]
+    [InlineData("السكر مرض خطير", "applications")]
+    [InlineData("اكتب لي مقالا عن الطاقة", "windows_ui")]
+    [InlineData("ما سرعة الضوء", "pc_controls")]
+    [InlineData("ضغط الدم المرتفع", "files")]
+    [InlineData("الذاكرة في علم النفس", "system_status")]
+    [InlineData("a project plan", "memory")]
+    public void English_and_arabic_substrings_and_ambiguous_nouns_do_not_trigger_a_family(string request, string notExpected) =>
+        Assert.DoesNotContain(notExpected, Families(request));
+
+    [Fact]
+    public void Verbs_that_are_also_nouns_need_their_object()
+    {
+        Assert.Contains("windows_ui", Families("اكتب في الحقل الاسم"));
+        Assert.DoesNotContain("windows_ui", Families("اكتب لي رسالة"));
+        Assert.Contains("windows_ui", Families("انزل لتحت"));
+        Assert.DoesNotContain("windows_ui", Families("انزل من السيارة"));
+        Assert.Contains("pc_controls", Families("lock the pc"));
+        Assert.DoesNotContain("pc_controls", Families("a lock on the door"));
+    }
+
+    [Fact]
+    public void A_request_naming_families_of_work_gets_only_those_families_and_never_the_whole_registry()
+    {
+        LlmToolDefinition T(string n, int size = 10) => new(n, new string('d', size), "{}");
+        IReadOnlyList<LlmToolDefinition> all = [T("fs_list"), T("fs_delete"), T("set_volume"), T("open_application"), T("memory_save"), T("get_system_status"), T("browser_do")];
+
+        Assert.Equal(["fs_list", "fs_delete"], ToolFamilies.ToolsFor(all, ToolFamilies.Classify("كم المساحة الفارغة في قرص C")).Select(t => t.Name));
+        Assert.Equal(["set_volume"], ToolFamilies.ToolsFor(all, ToolFamilies.Classify("ارفع الصوت")).Select(t => t.Name));
+        Assert.True(ToolFamilies.Classify("copy the file, open the app, set the volume, remember this, show the battery, browse the site").Count <= ToolFamilies.MaxFamilies);
+        Assert.Empty(ToolFamilies.Classify("hello there"));
+        Assert.Empty(ToolFamilies.ToolsFor(all, []));
+    }
+
+    [Fact]
+    public void The_schema_budget_is_hard_and_the_first_family_does_not_bypass_it()
+    {
+        var big = new string('x', ToolFamilies.SchemaBudgetCharacters);
+        IReadOnlyList<LlmToolDefinition> all = [new("fs_list", big, "{}"), new("set_volume", "small", "{}"), new("open_application", "small", "{}")];
+        var files = ToolFamilies.All.First(f => f.Id == "files");
+        var pc = ToolFamilies.All.First(f => f.Id == "pc_controls");
+        var apps = ToolFamilies.All.First(f => f.Id == "applications");
+
+        var chosen = ToolFamilies.ToolsFor(all, [files, pc, apps]);
+
+        Assert.Equal(["set_volume", "open_application"], chosen.Select(t => t.Name));
+        Assert.True(ToolFamilies.SchemaCharacters(chosen) <= ToolFamilies.SchemaBudgetCharacters);
+        Assert.Empty(ToolFamilies.ToolsFor(all, [files]));
+    }
+
+    [Fact]
+    public void The_history_window_keeps_the_system_prompt_and_the_newest_whole_turns_within_budget()
+    {
+        var history = new List<ChatMessage> { new(ChatRole.System, "sys") };
+        for (var i = 0; i < 20; i++)
+        {
+            history.Add(new ChatMessage(ChatRole.User, $"q{i} " + new string('u', 500)));
+            history.Add(new ChatMessage(ChatRole.Assistant, new string('a', 500)));
+        }
+
+        var window = HistoryWindow.Recent(history, 3000);
+
+        Assert.Equal("sys", window[0].Content);
+        Assert.Equal(ChatRole.User, window[1].Role);
+        Assert.StartsWith("q19", history[^2].Content);
+        Assert.Contains(window, m => m.Content!.StartsWith("q19", StringComparison.Ordinal));
+        Assert.DoesNotContain(window, m => m.Content!.StartsWith("q0 ", StringComparison.Ordinal));
+        Assert.True(window.Length < history.Count);
+        Assert.Single(HistoryWindow.Recent([new ChatMessage(ChatRole.System, "sys")]));
+    }
+
+    // A registry over the schema budget (like the real one): a files family that fits alone and a volume tool that pushes the total over.
+    private static ToolRegistry BigRegistry(int filesSize = ToolFamilies.SchemaBudgetCharacters - 1000) => new(
+    [
+        new ToolDefinition("fs_list", new string('d', filesSize), [], ToolSafety.ReadOnlySafe, (_, _) => Task.FromResult(ToolResult.Ok(new { ok = true })), _ => "list"),
+        new ToolDefinition("set_volume", new string('v', 2000), [], ToolSafety.ReadOnlySafe, (_, _) => Task.FromResult(ToolResult.Ok(new { ok = true })), _ => "volume"),
+    ]);
+
     private static LlmResponse Say(string text) => new(text, [], "fake/model");
 
     private static LlmResponse Call(string id, string name, string args = "{}") => new(null, [new ToolCall(id, name, args)], "fake/model");

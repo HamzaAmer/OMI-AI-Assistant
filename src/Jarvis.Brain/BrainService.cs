@@ -20,8 +20,18 @@ public sealed record BrainReply(string Text, bool Halted, bool Failed, string? M
 /// <summary>Sanitized timing of one command, for engineering diagnostics: the route, durations and counts. Never text, arguments or keys.</summary>
 public sealed record CommandTiming(string Route, string? Intent, long ParseMilliseconds, long TotalMilliseconds, int LlmCalls, long LlmMilliseconds, bool Failed)
 {
+    /// <summary>The shape of the last model request: families chosen, tools and approximate tokens sent (counts only, never text).</summary>
+    public string? Families { get; init; }
+
+    public int Tools { get; init; }
+
+    public int SchemaTokens { get; init; }
+
+    public int InputTokens { get; init; }
+
     public string ToLine() =>
-        $"timing route={Route} intent={Intent ?? "-"} parse_ms={ParseMilliseconds} llm_calls={LlmCalls} llm_ms={LlmMilliseconds} total_ms={TotalMilliseconds} failed={Failed.ToString().ToLowerInvariant()}";
+        $"timing route={Route} intent={Intent ?? "-"} parse_ms={ParseMilliseconds} llm_calls={LlmCalls} llm_ms={LlmMilliseconds} total_ms={TotalMilliseconds} failed={Failed.ToString().ToLowerInvariant()}"
+        + (LlmCalls > 0 ? $" families={Families ?? "-"} tools={Tools} schema_tok~{SchemaTokens} input_tok~{InputTokens}" : string.Empty);
 }
 
 /// <summary>
@@ -55,6 +65,13 @@ public sealed class BrainService
             ? (arabic ? ModelNotConfiguredArabic : ModelNotConfiguredEnglish)
             : (arabic ? ModelUnavailableArabic : ModelUnavailableEnglish);
     }
+
+    public const string PlanningUnavailableEnglish = "I couldn't work out which tools this needs, so I haven't done anything. Please say what to open, find or change.";
+
+    public const string PlanningUnavailableArabic = "لم أستطع تحديد الأدوات المناسبة لهذا الطلب، ولم أنفذ أي شيء. وضّح لي ماذا تريد أن أفتح أو أبحث عنه أو أغيّره.";
+
+    /// <summary>The model-visible tools by family, measured on the live registry (counts and sizes only). Never a second registry.</summary>
+    public ToolCatalogSnapshot ToolCatalog => ToolCatalogSnapshot.Create(_registry.LlmDefinitions);
 
     /// <summary>The line shown for one step of a batch when the model could not be reached.</summary>
     public const string StepUnavailable = "AI provider temporarily unavailable · الاتصال بخدمة الذكاء الاصطناعي غير متاح حالياً.";
@@ -178,7 +195,7 @@ public sealed class BrainService
         ChatMessage? busyNote = null;
         lock (_gate)
         {
-            snapshot = [.. _history];
+            snapshot = HistoryWindow.Recent(_history);
             if (_inFlight.Count > 0)
             {
                 busyNote = new ChatMessage(
@@ -199,6 +216,10 @@ public sealed class BrainService
         var clock = Stopwatch.StartNew();
         long llmMilliseconds = 0;
         var llmCalls = 0;
+        string? familiesUsed = null;
+        var toolsSent = 0;
+        var schemaTokens = 0;
+        var inputTokens = 0;
         var batchReads = new Dictionary<string, ToolResult>(StringComparer.Ordinal);
         LocalIntent? modelFallback = null;
 
@@ -206,7 +227,13 @@ public sealed class BrainService
         {
             reply = reply with { Execution = TakeExecution(commandId) };
             Notify(o => o.CommandFinished(commandId, reply));
-            RaiseTiming(new CommandTiming(reply.Route, intent, parseMilliseconds, clock.ElapsedMilliseconds, llmCalls, llmMilliseconds, reply.Failed || reply.LocalToolSucceeded == false));
+            RaiseTiming(new CommandTiming(reply.Route, intent, parseMilliseconds, clock.ElapsedMilliseconds, llmCalls, llmMilliseconds, reply.Failed || reply.LocalToolSucceeded == false)
+            {
+                Families = familiesUsed,
+                Tools = toolsSent,
+                SchemaTokens = schemaTokens,
+                InputTokens = inputTokens,
+            });
             return reply;
         }
 
@@ -308,6 +335,52 @@ public sealed class BrainService
                 memoryNote = null;
             }
 
+            // One request builder. Never the whole registry: general knowledge carries no tools, a request that names families of work carries
+            // those (within the schema budget), and an unclear one is classified by a tiny Stage-1 call that sees family ids only.
+            var asking = mine.LastOrDefault(m => m.Role == ChatRole.User)?.Content;
+            var registryTools = _registry.LlmDefinitions;
+            IReadOnlyList<ToolFamily> families = [];
+            IReadOnlyList<LlmToolDefinition> tools = [];
+            var plan = ToolPlan.None;
+            if (!ToolFamilies.IsKnowledgeOnly(asking))
+            {
+                if (ToolFamilies.FitsBudget(registryTools))
+                {
+                    // A registry that is itself within the schema budget is already bounded (only a small embedded registry; the real one never is).
+                    tools = registryTools;
+                    plan = ToolPlan.Selected;
+                }
+                else
+                {
+                    IReadOnlyList<ToolFamily>? chosen = ToolFamilies.Classify(asking);
+                    if (chosen.Count == 0)
+                    {
+                        llmCalls++;
+                        chosen = await SelectFamiliesAsync(asking, cancellationToken);
+                    }
+
+                    families = chosen ?? [];
+                    tools = ToolFamilies.ToolsFor(registryTools, families);
+                    plan = tools.Count > 0 ? ToolPlan.Selected
+                        : ToolFamilies.IsActionRequest(asking) ? ToolPlan.Unplanned
+                        : ToolPlan.None;
+                }
+            }
+
+            if (plan == ToolPlan.Unplanned)
+            {
+                // An action was asked for but its tools could not be chosen safely (a malformed or failed selector, a family over the budget).
+                // Answering in words could read as "done", so nothing is sent to the model and the owner is asked to be specific.
+                var arabic = asking?.Any(c => c is >= '؀' and <= 'ۿ') == true;
+                var clarification = arabic ? PlanningUnavailableArabic : PlanningUnavailableEnglish;
+                mine.Add(new ChatMessage(ChatRole.Assistant, clarification));
+                return new BrainReply(clarification, false, false, model, handled);
+            }
+
+            familiesUsed = families.Count == 0 ? null : string.Join(',', families.Select(f => f.Id));
+            toolsSent = tools.Count;
+            schemaTokens = RequestSize.SchemaTokens(tools);
+
             while (true)
             {
                 var notes = new List<ChatMessage>(3);
@@ -330,12 +403,13 @@ public sealed class BrainService
                 Notify(o => o.Thinking(commandId));
                 var inference = Stopwatch.GetTimestamp();
                 llmCalls++;
+                inputTokens = RequestSize.Tokens(visible) + schemaTokens;
                 LlmResponse response;
                 try
                 {
                     // Waiting for a provider is idle time, not work: the execution slot is given back meanwhile, so a slow or degraded
                     // model can never hold up an instant command (the same rule as waiting for an approval).
-                    response = await CommandScheduler.ReleaseWhileWaiting(() => _llm.CompleteAsync(visible, _registry.LlmDefinitions, cancellationToken));
+                    response = await CommandScheduler.ReleaseWhileWaiting(() => _llm.CompleteAsync(visible, tools, cancellationToken));
                 }
                 finally
                 {
@@ -551,6 +625,21 @@ public sealed class BrainService
     }
 
     private static bool IsNoMatch(ToolResult result) => !result.Success && result.Content.Contains(MemoryTools.NoMatch, StringComparison.Ordinal);
+
+    // Stage 1: one tiny model call (family ids and one-line descriptions, the request, no schemas) for a request the cues did not classify.
+    // Any failure selects no tools: the model then answers in words and nothing is guessed.
+    private async Task<IReadOnlyList<ToolFamily>?> SelectFamiliesAsync(string? request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request))
+        {
+            return null;
+        }
+
+        // A provider failure here is a model failure like any other (the caller reports it neutrally); only an unusable answer is null.
+        var reply = await CommandScheduler.ReleaseWhileWaiting(() => _llm.CompleteAsync(
+            [new ChatMessage(ChatRole.System, ToolFamilies.SelectorPrompt()), new ChatMessage(ChatRole.User, request)], [], cancellationToken));
+        return ToolFamilies.ParseSelection(reply.Content);
+    }
 
     private void Commit(List<ChatMessage> messages)
     {

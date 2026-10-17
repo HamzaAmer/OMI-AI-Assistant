@@ -32,17 +32,28 @@ internal static class LlmRequestGuard
 /// </summary>
 public sealed class DiagnosticLlmClient(string provider, ILlmClient inner, Action<LlmCallDiagnostics> report) : ILlmClient
 {
+    private int _failing;
+
     public async Task<LlmResponse> CompleteAsync(
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        var shape = (Tools: tools.Count, ApproxTokens: Jarvis.Brain.RequestSize.Tokens(messages, tools));
         try
         {
-            return await inner.CompleteAsync(messages, tools, cancellationToken);
+            var response = await inner.CompleteAsync(messages, tools, cancellationToken);
+            if (Interlocked.Exchange(ref _failing, 0) == 1)
+            {
+                // The first clean answer after a failure is reported once, so a status built from these lines recovers.
+                Safely(new LlmCallDiagnostics(provider, null, null, provider, clock.ElapsedMilliseconds) { Tools = shape.Tools, ApproxTokens = shape.ApproxTokens });
+            }
+
+            return response;
         }
         catch (LlmException failure)
         {
-            Safely(new LlmCallDiagnostics(provider, FailoverLlmClient.ClassOf(failure), null, null, clock.ElapsedMilliseconds, failure.Detail));
+            Interlocked.Exchange(ref _failing, 1);
+            Safely(new LlmCallDiagnostics(provider, FailoverLlmClient.ClassOf(failure), null, null, clock.ElapsedMilliseconds, failure.Detail) { Tools = shape.Tools, ApproxTokens = shape.ApproxTokens });
             throw;
         }
     }

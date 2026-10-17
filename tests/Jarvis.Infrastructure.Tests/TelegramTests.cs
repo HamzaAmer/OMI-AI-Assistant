@@ -110,7 +110,7 @@ internal sealed class CountingLlm(params LlmResponse[] script) : ILlmClient
     public int Calls;
 
     public Task<LlmResponse> CompleteAsync(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default) =>
-        Task.FromResult(script[Math.Min(Interlocked.Increment(ref Calls) - 1, script.Length - 1)]);
+        Task.FromResult(SelectorStub.IsSelector(messages) ? SelectorStub.Answer : script[Math.Min(Interlocked.Increment(ref Calls) - 1, script.Length - 1)]);
 }
 
 /// <summary>One "process": Brain, gate and transport wired as the telegram command wires them, over a harness's data directory.</summary>

@@ -178,6 +178,8 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
             }
         }
 
+        // The sanitized line (provider, category, numeric status, fallback, time) is kept in the runtime log so a failure can be read later.
+        _log("provider: " + (line.Length > 200 ? line[..200] : line));
         Publish(IpcEnvelope.Create(Msg.EvProvider, new ProviderEvent(line)));
         PublishHealth();
     }

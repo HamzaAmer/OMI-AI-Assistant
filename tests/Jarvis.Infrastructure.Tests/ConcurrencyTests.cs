@@ -15,6 +15,11 @@ internal sealed class DelayLlm(int delayMs) : ILlmClient
 
     public async Task<LlmResponse> CompleteAsync(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
     {
+        if (SelectorStub.IsSelector(messages))
+        {
+            return SelectorStub.Answer;
+        }
+
         var now = Interlocked.Increment(ref _inFlight);
         int seen;
         while (now > (seen = Volatile.Read(ref _max)) && Interlocked.CompareExchange(ref _max, now, seen) != seen)
@@ -208,6 +213,11 @@ public class BrainConcurrencyTests
 
         public async Task<LlmResponse> CompleteAsync(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
         {
+            if (SelectorStub.IsSelector(messages))
+            {
+                return SelectorStub.Answer;
+            }
+
             var last = messages.Last(m => m.Role == ChatRole.User).Content!;
             lock (Inputs) { Inputs.Add(messages); }
             if (last == "slow")

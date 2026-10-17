@@ -442,6 +442,8 @@ public class OrbAndConnectionTests
         Assert.Equal("Telegram · connected", rig.Core.TelegramText);
         rig.Core.NoteProviderLine("LLM groq: transient -> gemini; answered by gemini in 1200 ms");
         Assert.Equal(AiAvailability.Degraded, rig.Core.Ai);
+        rig.Core.NoteProviderLine("LLM groq: RateLimited [429] -> gemini; answered by none in 25000 ms");
+        Assert.Equal(AiAvailability.Unavailable, rig.Core.Ai);
         rig.Core.NoteProviderLine("LLM groq: ok; answered by groq in 200 ms");
         Assert.Equal(AiAvailability.Available, rig.Core.Ai);
         Assert.DoesNotContain("gemini", rig.Core.AiText);

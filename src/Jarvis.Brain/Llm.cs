@@ -80,6 +80,9 @@ public sealed class LlmException(string message, LlmFailureKind kind = LlmFailur
 
     /// <summary>Sanitized provider detail for internal diagnostics only. It is never part of <see cref="Exception.Message"/>, which may reach the owner.</summary>
     public string? Detail { get; init; }
+
+    /// <summary>How long the provider asked callers to wait (a Retry-After on a rate limit), if it said.</summary>
+    public TimeSpan? RetryAfter { get; set; }
 }
 
 /// <summary>

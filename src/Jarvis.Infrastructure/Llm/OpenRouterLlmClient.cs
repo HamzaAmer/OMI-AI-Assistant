@@ -105,11 +105,11 @@ public sealed class OpenRouterLlmClient(HttpClient http, LlmSettings settings, T
         {
             case 401:
             case 403:
-                throw new LlmException("OpenRouter rejected the API key (invalid or without access). Check OPENROUTER_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
+                throw new LlmException("OpenRouter rejected the API key (invalid or without access). Check OPENROUTER_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed, Detail = ((int)status).ToString() };
             case 402:
-                throw new LlmException("OpenRouter reports insufficient credits for this model.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
+                throw new LlmException("OpenRouter reports insufficient credits for this model.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed, Detail = ((int)status).ToString() };
             case 429:
-                throw new LlmException("OpenRouter is rate limiting requests. Wait a moment and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited };
+                throw new LlmException("OpenRouter is rate limiting requests. Wait a moment and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited, Detail = ((int)status).ToString() };
             case >= 500:
                 throw new LlmException("OpenRouter had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString(), Category = LlmFailureCategory.ProviderUnavailable };
             case >= 400:

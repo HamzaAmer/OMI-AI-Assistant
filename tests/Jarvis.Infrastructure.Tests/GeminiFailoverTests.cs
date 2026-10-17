@@ -108,54 +108,54 @@ public class GeminiFailoverTests
     [Fact]
     public async Task A_function_call_signature_is_returned_with_the_tool_result_continuation()
     {
-        var sim = new GeminiSim(new() { ["check"] = ["list_open_applications"] });
+        var sim = new GeminiSim(new() { ["check app"] = ["list_open_applications"] });
         var (_, h, _) = World();
         using var harness = h;
         var brain = new BrainService(Gemini(sim), h.Registry, new AutoGate(false));
 
-        var reply = await brain.RespondAsync("check");
+        var reply = await brain.RespondAsync("check app");
 
         Assert.False(reply.Failed);
-        Assert.Equal("final for check", reply.Text);
+        Assert.Equal("final for check app", reply.Text);
         Assert.Equal(2, sim.Requests);
         Assert.Empty(sim.Violations);
-        Assert.Contains("SIG:check:0", sim.Bodies[1]);
+        Assert.Contains("SIG:check app:0", sim.Bodies[1]);
     }
 
     [Fact]
     public async Task Several_tool_rounds_keep_each_signature_with_its_own_call()
     {
-        var sim = new GeminiSim(new() { ["many"] = ["list_open_applications", "get_active_window", "list_open_applications"] });
+        var sim = new GeminiSim(new() { ["many app"] = ["list_open_applications", "get_active_window", "list_open_applications"] });
         var (_, h, _) = World();
         using var harness = h;
         var brain = new BrainService(Gemini(sim), h.Registry, new AutoGate(false));
 
-        var reply = await brain.RespondAsync("many");
+        var reply = await brain.RespondAsync("many app");
 
-        Assert.Equal("final for many", reply.Text);
+        Assert.Equal("final for many app", reply.Text);
         Assert.Equal(4, sim.Requests);
         Assert.Empty(sim.Violations);
-        Assert.Contains("SIG:many:0", sim.Bodies[3]);
-        Assert.Contains("SIG:many:1", sim.Bodies[3]);
-        Assert.Contains("SIG:many:2", sim.Bodies[3]);
+        Assert.Contains("SIG:many app:0", sim.Bodies[3]);
+        Assert.Contains("SIG:many app:1", sim.Bodies[3]);
+        Assert.Contains("SIG:many app:2", sim.Bodies[3]);
     }
 
     [Fact]
     public async Task Concurrent_commands_never_see_each_others_signatures()
     {
-        var sim = new GeminiSim(new() { ["alpha"] = ["list_open_applications", "get_active_window"], ["beta"] = ["get_active_window", "list_open_applications"] }, delayMs: 30);
+        var sim = new GeminiSim(new() { ["alpha app"] = ["list_open_applications", "get_active_window"], ["beta app"] = ["get_active_window", "list_open_applications"] }, delayMs: 30);
         var (_, h, _) = World();
         using var harness = h;
         var client = Gemini(sim);
-        var a = new BrainService(client, h.Registry, new AutoGate(false)).RespondAsync("alpha");
-        var b = new BrainService(client, h.Registry, new AutoGate(false)).RespondAsync("beta");
+        var a = new BrainService(client, h.Registry, new AutoGate(false)).RespondAsync("alpha app");
+        var b = new BrainService(client, h.Registry, new AutoGate(false)).RespondAsync("beta app");
 
         var results = await Task.WhenAll(a, b);
 
-        Assert.Equal(["final for alpha", "final for beta"], results.Select(r => r.Text));
+        Assert.Equal(["final for alpha app", "final for beta app"], results.Select(r => r.Text));
         Assert.Empty(sim.Violations);
-        Assert.All(sim.Bodies.Where(x => x.Contains("SIG:alpha")), x => Assert.DoesNotContain("SIG:beta", x));
-        Assert.All(sim.Bodies.Where(x => x.Contains("SIG:beta")), x => Assert.DoesNotContain("SIG:alpha", x));
+        Assert.All(sim.Bodies.Where(x => x.Contains("SIG:alpha app")), x => Assert.DoesNotContain("SIG:beta app", x));
+        Assert.All(sim.Bodies.Where(x => x.Contains("SIG:beta app")), x => Assert.DoesNotContain("SIG:alpha app", x));
     }
 
     [Fact]

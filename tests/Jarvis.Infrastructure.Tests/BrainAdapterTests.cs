@@ -31,8 +31,8 @@ public class LlmSettingsTests
         Assert.True(LlmSettings.TryLoad(Env(("OPENROUTER_API_KEY", "k-123")), out var defaults, out _));
         Assert.Equal("openrouter/free", defaults!.Model);
         Assert.Equal("https://openrouter.ai/api/v1", defaults.BaseUrl);
-        Assert.True(LlmSettings.TryLoad(Env(("OPENROUTER_API_KEY", "k-123"), ("JARVIS_LLM_MODEL", " some/model ")), out var custom, out _));
-        Assert.Equal("some/model", custom!.Model);
+        Assert.True(LlmSettings.TryLoad(Env(("OPENROUTER_API_KEY", "k-123"), ("JARVIS_LLM_MODEL", " some/model:free ")), out var custom, out _));
+        Assert.Equal("some/model:free", custom!.Model);
         Assert.True(LlmSettings.TryLoad(Env(("OPENROUTER_API_KEY", "k-123"), ("JARVIS_LLM_MODEL", "")), out var empty, out _));
         Assert.Equal("openrouter/free", empty!.Model);
     }
@@ -100,9 +100,9 @@ public class OpenRouterClientTests
     public async Task A_configured_model_is_sent()
     {
         var handler = new FakeHandler(_ => Json(HttpStatusCode.OK, "{\"choices\":[{\"message\":{\"content\":\"x\"}}]}"));
-        await Client(handler, "my/model").CompleteAsync(Hello, []);
+        await Client(handler, "my/model:free").CompleteAsync(Hello, []);
         using var body = JsonDocument.Parse(handler.LastBody!);
-        Assert.Equal("my/model", body.RootElement.GetProperty("model").GetString());
+        Assert.Equal("my/model:free", body.RootElement.GetProperty("model").GetString());
         Assert.False(body.RootElement.TryGetProperty("tools", out _));
     }
 
@@ -538,7 +538,7 @@ public class ChatTests
         private int _next;
 
         public Task<LlmResponse> CompleteAsync(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new LlmResponse(answers[Math.Min(_next++, answers.Length - 1)], [], "test/model"));
+            Task.FromResult(SelectorStub.IsSelector(messages) ? SelectorStub.Answer : new LlmResponse(answers[Math.Min(_next++, answers.Length - 1)], [], "test/model"));
     }
 
     private sealed class NoStatus : ISystemStatusProvider

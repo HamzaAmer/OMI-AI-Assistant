@@ -212,6 +212,52 @@ public class ProviderResilienceTests
         Assert.DoesNotContain("test-key-not-real", line);
     }
 
+    [Fact]
+    public async Task The_chain_reports_a_recovery_once_after_a_failure_so_a_status_built_from_the_lines_does_not_stay_stuck()
+    {
+        var log = new List<LlmCallDiagnostics>();
+        var calls = 0;
+        var groq = new FakeProvider((n, _) => ++calls == 1
+            ? throw new LlmException(RawGroq, LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited }
+            : Task.FromResult(new LlmResponse("from groq", [], "t/model")));
+        var chain = Chain(groq, FakeProvider.Says("from gemini"), log: log);
+
+        await chain.CompleteAsync(Hello, []);
+        await chain.CompleteAsync(Hello, []);
+        await chain.CompleteAsync(Hello, []);
+
+        Assert.Equal(2, log.Count);
+        Assert.Equal(("RateLimited", "gemini"), (log[0].FailureClass, log[0].Final));
+        Assert.Equal((null, "groq"), (log[1].FailureClass, log[1].Final));
+    }
+
+    [Fact]
+    public async Task A_lone_provider_that_failed_and_then_answers_reports_the_recovery()
+    {
+        var lines = new List<string>();
+        var attempt = 0;
+        var settings = LlmSettings.TryLoadSelected(n => n switch { "JARVIS_LLM_PROVIDER" => "groq", "GROQ_API_KEY" => "test-key-not-real", _ => null }, out var s, out _) ? s! : throw new InvalidOperationException();
+        var http = new HttpClient(new FlipHandler(() => ++attempt == 1));
+        var chain = LlmClientFactory.CreateChain([settings], x => LlmClientFactory.Create(http, x), lines.Add);
+
+        await Assert.ThrowsAsync<LlmException>(() => chain.CompleteAsync(Hello, []));
+        await chain.CompleteAsync(Hello, []);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Contains("RateLimited", lines[0]);
+        Assert.True(lines[0].Contains("[429]"), lines[0]);
+        Assert.DoesNotContain("SECRET PROVIDER TEXT", lines[0]);
+        Assert.Contains("ok;", lines[1]);
+    }
+
+    private sealed class FlipHandler(Func<bool> fail) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(fail()
+                ? new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("{\"error\":{\"message\":\"SECRET PROVIDER TEXT\"}}") }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"model\":\"m\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"OK\"}}]}") });
+    }
+
     private sealed class Waiting : ILlmClient
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

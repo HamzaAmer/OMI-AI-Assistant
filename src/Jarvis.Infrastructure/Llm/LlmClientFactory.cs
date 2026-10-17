@@ -11,8 +11,16 @@ public static class LlmClientFactory
     /// </summary>
     public static ILlmClient CreateChain(IReadOnlyList<LlmSettings> chain, Func<LlmSettings, ILlmClient> create, Action<string>? log = null)
     {
+        // The line carries the provider, the failure category, a numeric HTTP status if there is one, the fallback and the time:
+        // never the provider's own message, a key or a prompt.
+        static string Status(string? detail)
+        {
+            var match = detail is null ? null : System.Text.RegularExpressions.Regex.Match(detail, "[1-5][0-9][0-9]");
+            return match is { Success: true } ? " [" + match.Value + "]" : string.Empty;
+        }
+
         void Report(LlmCallDiagnostics d) => log?.Invoke(
-            $"LLM {d.Requested}: {d.FailureClass ?? "ok"}{(d.Detail is null ? string.Empty : " [" + d.Detail + "]")}{(d.Fallback is null ? string.Empty : " -> " + d.Fallback)}; answered by {d.Final ?? "none"} in {d.ElapsedMilliseconds} ms");
+            $"LLM {d.Requested}: {d.FailureClass ?? "ok"}{Status(d.Detail)}{(d.Fallback is null ? string.Empty : " -> " + d.Fallback)}; answered by {d.Final ?? "none"} in {d.ElapsedMilliseconds} ms tools={d.Tools} input_tok~{d.ApproxTokens}");
 
         if (chain.Count == 1)
         {
@@ -20,7 +28,7 @@ public static class LlmClientFactory
         }
 
         return new FailoverLlmClient(
-            [.. chain.Select(s => new LlmProviderEntry(s.Provider.ToString().ToLowerInvariant(), create(s)))],
+            [.. chain.Select(s => new LlmProviderEntry(s.Provider.ToString().ToLowerInvariant(), create(s), LlmProviderCapabilities.For(s)))],
             diagnostics: Report);
     }
 
@@ -28,6 +36,8 @@ public static class LlmClientFactory
     {
         LlmProvider.Groq => new GroqLlmClient(http, settings),
         LlmProvider.Gemini => new GeminiLlmClient(http, settings),
+        LlmProvider.Cerebras => new OpenAiCompatibleLlmClient(http, settings, "Cerebras", LlmSettings.CerebrasApiKeyVariable),
+        LlmProvider.Cloudflare => new OpenAiCompatibleLlmClient(http, settings, "Cloudflare", LlmSettings.CloudflareTokenVariable),
         _ => new OpenRouterLlmClient(http, settings),
     };
 }

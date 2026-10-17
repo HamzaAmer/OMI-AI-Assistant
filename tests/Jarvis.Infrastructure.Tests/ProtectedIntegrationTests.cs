@@ -113,7 +113,7 @@ internal sealed class ScriptLlm(params LlmResponse[] script) : ILlmClient
     private int _next;
 
     public Task<LlmResponse> CompleteAsync(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default) =>
-        Task.FromResult(script[Math.Min(_next++, script.Length - 1)]);
+        Task.FromResult(SelectorStub.IsSelector(messages) ? SelectorStub.Answer : script[Math.Min(_next++, script.Length - 1)]);
 }
 
 internal sealed class AutoGate(bool approve) : IApprovalGate

@@ -17,6 +17,11 @@ internal sealed class FakeProvider(Func<int, IReadOnlyList<ChatMessage>, Task<Ll
 
     public async Task<LlmResponse> CompleteAsync(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
     {
+        if (SelectorStub.IsSelector(messages))
+        {
+            return SelectorStub.Answer;
+        }
+
         var call = Interlocked.Increment(ref _calls);
         lock (Inputs) { Inputs.Add(messages); }
         var now = Interlocked.Increment(ref _inFlight);
@@ -345,7 +350,7 @@ public class FailoverTests
 
         env["JARVIS_LLM_PROVIDER_CHAIN"] = "groq,banana";
         Assert.False(LlmSettings.TryLoadChain(n => Env(env, n), out _, out var unknown));
-        Assert.Contains("groq, gemini and openrouter", unknown);
+        Assert.Contains("groq, cerebras, cloudflare, gemini, openrouter", unknown);
     }
 
     [Fact]

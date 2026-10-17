@@ -4,10 +4,16 @@ using Jarvis.Brain;
 namespace Jarvis.Infrastructure.Llm;
 
 /// <summary>One configured provider in a failover chain.</summary>
-public sealed record LlmProviderEntry(string Name, ILlmClient Client);
+public sealed record LlmProviderEntry(string Name, ILlmClient Client, LlmProviderCapabilities? Capabilities = null);
 
 /// <summary>A sanitized record of one call: which provider was asked first, why it failed (a class, never a message), who answered.</summary>
-public sealed record LlmCallDiagnostics(string Requested, string? FailureClass, string? Fallback, string? Final, long ElapsedMilliseconds, string? Detail = null);
+public sealed record LlmCallDiagnostics(string Requested, string? FailureClass, string? Fallback, string? Final, long ElapsedMilliseconds, string? Detail = null)
+{
+    /// <summary>The request shape (counts only): tools offered and the approximate input tokens.</summary>
+    public int Tools { get; init; }
+
+    public int ApproxTokens { get; init; }
+}
 
 /// <summary>
 /// One <see cref="ILlmClient"/> for the Brain that is really an ordered chain of providers. Failover is decided per call, never per
@@ -40,6 +46,7 @@ public sealed class FailoverLlmClient : ILlmClient
     private readonly TimeSpan _chainBudget;
     private readonly Action<LlmCallDiagnostics>? _diagnostics;
     private readonly object _gate = new();
+    private int _unhealthy;
 
     public FailoverLlmClient(
         IReadOnlyList<LlmProviderEntry> chain,
@@ -67,16 +74,28 @@ public sealed class FailoverLlmClient : ILlmClient
         IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition> tools, CancellationToken cancellationToken = default)
     {
         var clock = Stopwatch.StartNew();
+        var tokens = RequestSize.Tokens(messages, tools);
+
+        // A request that needs tools asks the providers suited to an agent first (a stable order, so the configured order decides among equals).
+        IReadOnlyList<LlmProviderEntry> order = tools.Count > 0 ? [.. _chain.OrderBy(p => p.Capabilities is { AgentSuitable: false })] : _chain;
+        void Report(LlmCallDiagnostics d) => ReportCore(d with { Tools = tools.Count, ApproxTokens = tokens });
         string? firstFailure = null;
         string? fallback = null;
         string? detail = null;
-        for (var i = 0; i < _chain.Count; i++)
+        for (var i = 0; i < order.Count; i++)
         {
-            var provider = _chain[i];
-            var last = i == _chain.Count - 1;
+            var provider = order[i];
+            var last = i == order.Count - 1;
             if (IsResting(provider.Name) && !last)
             {
                 firstFailure ??= "resting";
+                continue;
+            }
+
+            if (Unsuitable(provider, tools.Count, tokens))
+            {
+                // Known not to support this request (no tool calling, context too small): skipped by capability, not by trial and error.
+                firstFailure ??= "unsupported";
                 continue;
             }
 
@@ -109,7 +128,7 @@ public sealed class FailoverLlmClient : ILlmClient
                 }
 
                 Healthy(provider.Name);
-                Report(new LlmCallDiagnostics(_chain[0].Name, firstFailure, fallback, provider.Name, clock.ElapsedMilliseconds, detail));
+                Report(new LlmCallDiagnostics(order[0].Name, firstFailure, fallback, provider.Name, clock.ElapsedMilliseconds, detail));
                 return response;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -118,7 +137,7 @@ public sealed class FailoverLlmClient : ILlmClient
                 Rest(provider.Name);
                 firstFailure ??= "timeout";
                 detail ??= "provider budget exceeded";
-                fallback = i + 1 < _chain.Count ? _chain[i + 1].Name : fallback;
+                fallback = i + 1 < order.Count ? order[i + 1].Name : fallback;
             }
             catch (LlmException failure) when (failure.Kind is LlmFailureKind.Transient or LlmFailureKind.Protocol or LlmFailureKind.Rejected)
             {
@@ -126,18 +145,18 @@ public sealed class FailoverLlmClient : ILlmClient
                 // a provider that merely refused this one request is not set aside (it is healthy for the next, different request).
                 if (failure.Kind == LlmFailureKind.Transient)
                 {
-                    Rest(provider.Name);
+                    Rest(provider.Name, failure.RetryAfter);
                 }
 
                 firstFailure ??= ClassOf(failure);
                 detail ??= failure.Detail;
-                fallback = i + 1 < _chain.Count ? _chain[i + 1].Name : fallback;
+                fallback = i + 1 < order.Count ? order[i + 1].Name : fallback;
             }
             catch (LlmException failure)
             {
                 // A failure no other provider can fix (a bad key, a request JARVIS could not build): the chain stops, the cause is logged
                 // by category, and the Brain answers with its own provider-neutral sentence.
-                Report(new LlmCallDiagnostics(_chain[0].Name, ClassOf(failure), null, null, clock.ElapsedMilliseconds, $"{provider.Name}: {failure.Detail}"));
+                Report(new LlmCallDiagnostics(order[0].Name, ClassOf(failure), null, null, clock.ElapsedMilliseconds, $"{provider.Name}: {failure.Detail}"));
                 throw;
             }
             finally
@@ -149,7 +168,7 @@ public sealed class FailoverLlmClient : ILlmClient
             }
         }
 
-        Report(new LlmCallDiagnostics(_chain[0].Name, firstFailure ?? "unavailable", fallback, null, clock.ElapsedMilliseconds, detail));
+        Report(new LlmCallDiagnostics(order[0].Name, firstFailure ?? "unavailable", fallback, null, clock.ElapsedMilliseconds, detail));
         throw new LlmException(AllUnavailableMessage, LlmFailureKind.Transient) { Category = LlmFailureCategory.ProviderUnavailable };
     }
 
@@ -166,7 +185,10 @@ public sealed class FailoverLlmClient : ILlmClient
     }
 
     // Cooldown doubles with each consecutive failure up to MaxRest and resets on the first success. Bounded: one entry per provider.
-    private void Rest(string provider)
+    private static bool Unsuitable(LlmProviderEntry provider, int toolCount, int approxTokens) =>
+        provider.Capabilities is { } c && (toolCount > 0 && !c.SupportsTools || approxTokens > c.ApproxContextTokens * 8 / 10);
+
+    private void Rest(string provider, TimeSpan? announced = null)
     {
         if (_rest <= TimeSpan.Zero)
         {
@@ -177,6 +199,13 @@ public sealed class FailoverLlmClient : ILlmClient
         {
             var failures = _health.TryGetValue(provider, out var state) ? Math.Min(state.Failures + 1, 8) : 1;
             var wait = TimeSpan.FromTicks(Math.Min(_rest.Ticks * (1L << (failures - 1)), MaxRest.Ticks));
+
+            // A reset the provider announced (Retry-After) is honoured, within the same ceiling: set aside, never disabled.
+            if (announced is { } reset && reset > wait)
+            {
+                wait = reset < MaxRest ? reset : MaxRest;
+            }
+
             _health[provider] = (Environment.TickCount64 + (long)wait.TotalMilliseconds, failures);
         }
     }
@@ -189,10 +218,19 @@ public sealed class FailoverLlmClient : ILlmClient
         }
     }
 
-    private void Report(LlmCallDiagnostics diagnostics)
+    private void ReportCore(LlmCallDiagnostics diagnostics)
     {
+        // A failure (or an answer from a fallback) marks the chain unhealthy; the next clean answer from the first provider is reported
+        // once as a recovery, so a status shown from these lines never stays "degraded" or "unavailable" after the provider is back.
+        var failing = diagnostics.FailureClass is not null || diagnostics.Final != diagnostics.Requested;
+        var recovered = !failing && Interlocked.Exchange(ref _unhealthy, 0) == 1;
+        if (failing)
+        {
+            Interlocked.Exchange(ref _unhealthy, 1);
+        }
+
         // Only the chain's own names, a failure class and a time: never keys, URLs or conversation text.
-        if (diagnostics.FailureClass is not null || diagnostics.Final != _chain[0].Name)
+        if (failing || recovered)
         {
             try
             {

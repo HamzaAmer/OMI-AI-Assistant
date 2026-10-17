@@ -232,15 +232,15 @@ public sealed class GeminiLlmClient(HttpClient http, LlmSettings settings, TimeS
         {
             case 401:
             case 403:
-                throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
+                throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed, Detail = ((int)status).ToString() };
             case 429:
-                throw new LlmException("Gemini is rate limiting requests or the free quota is used up. Wait a moment and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited };
+                throw new LlmException("Gemini is rate limiting requests or the free quota is used up. Wait a moment and try again.", LlmFailureKind.Transient) { Category = LlmFailureCategory.RateLimited, Detail = ((int)status).ToString() };
             case >= 500:
                 throw new LlmException("Gemini had a service error. Please try again.", LlmFailureKind.Transient) { Detail = ((int)status).ToString(), Category = LlmFailureCategory.ProviderUnavailable };
             case >= 400:
                 if (body.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) || body.Contains("API_KEY_INVALID", StringComparison.Ordinal))
                 {
-                    throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed };
+                    throw new LlmException("Gemini rejected the API key (invalid or without access). Check GEMINI_API_KEY.", LlmFailureKind.Permanent) { Category = LlmFailureCategory.AuthenticationFailed, Detail = ((int)status).ToString() };
                 }
 
                 // A conversation or tool-call format problem is the adapter's, not the owner's configuration: another provider may answer.

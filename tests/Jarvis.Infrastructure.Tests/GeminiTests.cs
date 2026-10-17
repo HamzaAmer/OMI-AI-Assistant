@@ -32,9 +32,9 @@ public class LlmProviderSelectionTests
     [Fact]
     public void Explicit_openrouter_keeps_its_existing_behavior()
     {
-        Assert.True(LlmSettings.TryLoadSelected(Env(("JARVIS_LLM_PROVIDER", "openrouter"), ("OPENROUTER_API_KEY", "o"), ("JARVIS_LLM_MODEL", "m/x")), out var settings, out _));
+        Assert.True(LlmSettings.TryLoadSelected(Env(("JARVIS_LLM_PROVIDER", "openrouter"), ("OPENROUTER_API_KEY", "o"), ("JARVIS_LLM_MODEL", "m/x:free")), out var settings, out _));
         Assert.Equal(LlmProvider.OpenRouter, settings.Provider);
-        Assert.Equal("m/x", settings.Model);
+        Assert.Equal("m/x:free", settings.Model);
         Assert.IsType<OpenRouterLlmClient>(LlmClientFactory.Create(new HttpClient(), settings));
     }
 

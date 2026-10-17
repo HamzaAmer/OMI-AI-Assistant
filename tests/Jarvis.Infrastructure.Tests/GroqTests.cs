@@ -253,9 +253,9 @@ public class GroqClientTests
         Assert.Equal(1, gate.Asked);
         Assert.Empty(executor.Calls);
 
-        var failed = await brain.RespondAsync("hi");
+        var failed = await brain.RespondAsync("اشرح hi");
         Assert.True(failed.Failed);
         Assert.DoesNotContain(Key, failed.Text);
-        Assert.Equal("back", (await brain.RespondAsync("hi again")).Text);
+        Assert.Equal("back", (await brain.RespondAsync("اشرح hi again")).Text);
     }
 }
