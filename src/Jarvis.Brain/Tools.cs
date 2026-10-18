@@ -190,6 +190,13 @@ public sealed class ToolRegistry
     public IReadOnlyList<LlmToolDefinition> LlmDefinitions =>
         [.. _tools.Values.Where(t => !t.HiddenFromModel).Select(t => new LlmToolDefinition(t.Name, t.Description, t.SchemaJson))];
 
+    /// <summary>
+    /// The definition of one registered tool, including a tool that is hidden from ordinary conversation. Only the agent-only catalog
+    /// asks for these; <see cref="LlmDefinitions"/> still never includes them.
+    /// </summary>
+    public LlmToolDefinition? DefinitionOf(string name) =>
+        _tools.TryGetValue(name, out var tool) ? new LlmToolDefinition(tool.Name, tool.Description, tool.SchemaJson) : null;
+
     public ToolValidation Validate(ToolCall call)
     {
         ArgumentNullException.ThrowIfNull(call);

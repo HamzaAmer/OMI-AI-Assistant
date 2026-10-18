@@ -138,6 +138,11 @@ public static class RuntimeComposition
         registry.Register(ScheduleTools.CreateAll(schedules, new FocusScheduleLinker(agent)));
         registry.Register(AgentTools.CreateAll(agent));
 
+        // Agent tasks (multi-step work): started and steered by the deterministic router through this hidden tool. The runtime itself needs
+        // the Brain, so the tool reaches it lazily.
+        Jarvis.Agents.AgentRuntime? tasks = null;
+        registry.Register(AgentTaskTools.CreateAll(() => tasks, () => agent.Focus()?.Name));
+
         var holder = new RuntimeBuildHolder();
         ILlmClient llm = new UnavailableLlm();
         var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
@@ -161,6 +166,27 @@ public static class RuntimeComposition
         agentEnvironment.Memory = () => memory;
         log("startup: " + brain.ToolCatalog.ToLine());
         brain.AgentContext = new AgentContextAdapter(agent);
+
+        // The agent runtime: durable runs in the same database, planned and steered through the provider chain, every action executed by
+        // the Brain's own tool pipeline (registry, approval, audit, runtime). It owns no capability and no scheduler.
+        var agentCatalog = new BrainAgentCatalog(registry);
+        tasks = new Jarvis.Agents.AgentRuntime(
+            new Jarvis.Infrastructure.Agents.SqliteAgentRunStore(new SqliteDatabase(runtime.DatabasePath)),
+            new BrainAgentModel(llm),
+            new BrainAgentExecutor(brain, agentCatalog),
+            agentCatalog,
+            new AgentFactsAdapter(new JournalExecutionFacts(runtime.Journal)));
+        if (api is not null)
+        {
+            // A run started from Telegram (or by a schedule) tells the owner there; every client also gets it over IPC.
+            tasks.Notice += notice =>
+            {
+                if (AgentNoticeFormat.ToTelegram(notice) is { } text)
+                {
+                    _ = api.SendTextAsync(owner, text, null, CancellationToken.None);
+                }
+            };
+        }
 
         // A voice note sent to the Telegram bot uses the SAME speech provider configuration and the SAME lexicon as the microphone.
         TelegramVoiceNotes? voiceNotes = null;
@@ -197,6 +223,7 @@ public static class RuntimeComposition
         {
             Schedules = schedules,
             Agent = agent,
+            Tasks = tasks,
             Brain = brain,
             Scheduler = scheduler,
             Authority = authority,
@@ -398,6 +425,9 @@ public sealed class RuntimeHostApp : IAsyncDisposable
             server.Start();
             build.Voice?.Attach(service, build.VoiceBridge);
             build.Parts.Schedules?.Start();
+
+            // Agent tasks pick up where a restart left them: waiting stays waiting, paused stays paused, interrupted work is made safe first.
+            build.Parts.Tasks?.Recover();
             service.RaiseAgentNotices();
             log("startup: ready");
             problem = null;
@@ -485,6 +515,12 @@ public sealed class RuntimeHostApp : IAsyncDisposable
             if (_build.Parts.Schedules is { } schedules)
             {
                 await schedules.StopAsync();
+            }
+
+            // Agent runs are left exactly as they are (running, waiting, paused): the next start recovers them.
+            if (_build.Parts.Tasks is { } tasks)
+            {
+                await tasks.StopAsync();
             }
 
             await _build.Parts.Scheduler.StopAsync();

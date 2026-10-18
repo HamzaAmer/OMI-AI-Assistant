@@ -21,6 +21,9 @@ public sealed class ShellCoreOptions
     /// <summary>The personal agent panel source (focus, goals, follow-ups, upcoming, brief). The runtime owns it.</summary>
     public IAgentSource? AgentSource { get; init; }
 
+    /// <summary>The "Agent tasks" panel source (multi-step runs). The runtime owns them.</summary>
+    public IRunSource? Runs { get; init; }
+
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
     public IStatusSource? Status { get; init; }
@@ -114,6 +117,12 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             RefreshSchedules();
         }
 
+        if (_options.Runs is { } runs)
+        {
+            runs.Changed += RefreshRuns;
+            RefreshRuns();
+        }
+
         if (_options.AgentSource is { } agentSource)
         {
             agentSource.Changed += RefreshAgent;
@@ -165,6 +174,41 @@ public sealed class ShellCore : Observable, IBrainObserver, IDisposable
             Activity.RemoveAt(Activity.Count - 1);
         }
     });
+
+    /// <summary>The runtime's agent tasks (multi-step runs), newest first (none when empty).</summary>
+    public ObservableCollection<RunItemViewModel> AgentRuns { get; } = [];
+
+    /// <summary>True when the runtime offers agent tasks, so the Agent tasks panel is shown.</summary>
+    public bool RunsEnabled => _options.Runs is not null;
+
+    public void RefreshRuns()
+    {
+        if (_options.Runs is not { } source)
+        {
+            return;
+        }
+
+        List<RunItemViewModel> items;
+        try
+        {
+            items = [.. source.Items().Select(r => new RunItemViewModel(r,
+                new RelayCommand(_ => _ = source.ActAsync(r.Ref, r.Status == "Paused" ? "resume" : "pause"), _ => r.Status is not ("Completed" or "Failed" or "Cancelled")),
+                new RelayCommand(_ => _ = source.ActAsync(r.Ref, "cancel"), _ => r.Status is not ("Completed" or "Failed" or "Cancelled"))))];
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        _ui.Post(() =>
+        {
+            AgentRuns.Clear();
+            foreach (var item in items)
+            {
+                AgentRuns.Add(item);
+            }
+        });
+    }
 
     /// <summary>The runtime's reminders and scheduled commands (none when empty).</summary>
     public ObservableCollection<ScheduleItemViewModel> Schedules { get; } = [];

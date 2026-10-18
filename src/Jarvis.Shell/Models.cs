@@ -510,6 +510,39 @@ public sealed class ScheduleItemViewModel(ScheduleRow row, ICommand pauseResume,
     public ICommand RunNowCommand { get; } = runNow;
 }
 
+/// <summary>One agent task in the Agent tasks panel: its goal, where it is, and what the owner can do with it.</summary>
+public sealed class RunItemViewModel(RunRow row, ICommand pauseResume, ICommand cancel)
+{
+    public int Ref { get; } = row.Ref;
+
+    public string Title { get; } = "#" + row.Ref + " " + row.Goal;
+
+    public string Detail { get; } = Describe(row);
+
+    public bool IsLive { get; } = row.Status is not ("Completed" or "Failed" or "Cancelled");
+
+    public bool IsPaused { get; } = row.Status == "Paused";
+
+    public ICommand PauseResumeCommand { get; } = pauseResume;
+
+    public ICommand CancelCommand { get; } = cancel;
+
+    private static string Describe(RunRow row)
+    {
+        var progress = row.StepsTotal > 0 ? $" · {row.StepsDone}/{row.StepsTotal}" : string.Empty;
+        return row.Status switch
+        {
+            "WaitingInput" => "waiting for you: " + row.Question,
+            "WaitingApproval" => "waiting for your approval" + progress,
+            "Paused" => "paused" + progress,
+            "Completed" => "finished" + (row.Result is { Length: > 0 } done ? " · " + done : string.Empty),
+            "Failed" => "failed" + (row.Result is { Length: > 0 } failed ? " · " + failed : string.Empty),
+            "Cancelled" => "cancelled",
+            _ => "running" + progress + (row.CurrentStep is { Length: > 0 } step ? " · " + step : string.Empty),
+        };
+    }
+}
+
 /// <summary>A category of remembered facts (Preferences, Projects, Devices, Goals ...).</summary>
 public sealed class MemoryGroupViewModel(string title, IReadOnlyList<MemoryItemViewModel> items)
 {

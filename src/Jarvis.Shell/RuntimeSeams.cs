@@ -128,6 +128,19 @@ public sealed class LocalMemoryPanel : IMemoryPanel
 /// <summary>One schedule as the shell shows it (the runtime owns the real one).</summary>
 public sealed record ScheduleRow(int Ref, string Title, string Action, string Kind, string Status, string WhenText, DateTimeOffset? Next, string? LastStatus);
 
+/// <summary>One agent task (a multi-step run) as the shell shows it. The runtime owns the real one.</summary>
+public sealed record RunRow(int Ref, string Goal, string Status, string Origin, int StepsDone, int StepsTotal, string? CurrentStep, string? Question, string? LastEvent, string? Result);
+
+/// <summary>The "Agent tasks" panel's source. The runtime owns every run; the shell lists them and asks to pause, resume, cancel or answer.</summary>
+public interface IRunSource
+{
+    event Action? Changed;
+
+    IReadOnlyList<RunRow> Items();
+
+    Task<bool> ActAsync(int reference, string action, string? text = null, CancellationToken cancellationToken = default);
+}
+
 /// <summary>A reminder that reached the owner.</summary>
 public sealed record ReminderNote(string OccurrenceId, int Ref, string Title, bool Late, DateTimeOffset ScheduledUtc);
 

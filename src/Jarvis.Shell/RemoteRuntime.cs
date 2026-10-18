@@ -169,7 +169,7 @@ public sealed class StartupRegistration(string runKeyPath = @"Software\Microsoft
 /// approval authority, a status source, a memory panel and a progress source; every piece of state it shows lives in the runtime.
 /// It reconnects with bounded backoff, replays what a late connection missed, and never starts the runtime in a loop.
 /// </summary>
-public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IScheduleSource, IAgentSource, IVoiceControl, IAsyncDisposable
+public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSource, IAppSource, IMemoryPanel, IProgressSource, IScheduleSource, IRunSource, IAgentSource, IVoiceControl, IAsyncDisposable
 {
     public const string OfflineMessage = "JARVIS runtime is offline. Reconnecting… · الـ Runtime غير متصل، جارٍ إعادة الاتصال.";
 
@@ -468,6 +468,10 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
                     DateTimeOffset.TryParse(i.NextUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var next) ? next : null, i.LastStatus))];
                 SchedulesChanged?.Invoke();
                 break;
+            case Msg.EvRuns when message.Read<RunListDto>() is { } runs:
+                _runRows = [.. runs.Items.Select(i => new RunRow(i.Ref, i.Goal, i.Status, i.Origin, i.StepsDone, i.StepsTotal, i.CurrentStep, i.Question, i.LastEvent, i.Result))];
+                RunsChanged?.Invoke();
+                break;
             case Msg.EvReminder when message.Read<ReminderEvent>() is { } reminder:
                 bool fresh;
                 lock (_gate)
@@ -719,6 +723,38 @@ public sealed class RemoteRuntime : IRuntimeBrain, IApprovalAuthority, IStatusSo
         {
             var reply = await client.RequestAsync(Msg.AgentLoopResolve, new AgentRefBody(reference), TimeSpan.FromSeconds(5), cancellationToken);
             return reply.Read<AgentReplyDto>() is { Ok: true };
+        }
+        catch (Exception failure) when (failure is IOException or TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------ IRunSource
+
+    private IReadOnlyList<RunRow> _runRows = [];
+
+    private event Action? RunsChanged;
+
+    event Action? IRunSource.Changed
+    {
+        add => RunsChanged += value;
+        remove => RunsChanged -= value;
+    }
+
+    IReadOnlyList<RunRow> IRunSource.Items() => _runRows;
+
+    async Task<bool> IRunSource.ActAsync(int reference, string action, string? text, CancellationToken cancellationToken)
+    {
+        if (_client is not { } client)
+        {
+            return false;
+        }
+
+        try
+        {
+            var reply = await client.RequestAsync(Msg.RunAct, new RunActionBody(reference, action, text), TimeSpan.FromSeconds(5), cancellationToken);
+            return reply.Read<AckReply>() is { Ok: true };
         }
         catch (Exception failure) when (failure is IOException or TimeoutException)
         {

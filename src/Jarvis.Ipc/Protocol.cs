@@ -53,6 +53,8 @@ public static class Msg
     public const string AgentFocus = "agent.focus.set";
     public const string AgentLoopResolve = "agent.loop.resolve";
     public const string AgentBrief = "agent.brief";
+    public const string Runs = "runs.list";
+    public const string RunAct = "runs.act";
 
     public const string EvCommandStarted = "ev.command.started";
     public const string EvThinking = "ev.thinking";
@@ -73,6 +75,7 @@ public static class Msg
     public const string EvScheduleEvent = "ev.schedule.event";
     public const string EvReminder = "ev.reminder";
     public const string EvAgent = "ev.agent";
+    public const string EvRuns = "ev.runs";
     public const string EvAgentNotice = "ev.agent.notice";
     public const string EvVoice = "ev.voice";
 }
@@ -162,6 +165,14 @@ public sealed record ScheduleDto(
     int Ref, string Title, string Action, string Kind, string Status, string WhenText, string? NextUtc, string? LastStatus, string? LastUtc);
 
 public sealed record ScheduleListDto(IReadOnlyList<ScheduleDto> Items);
+
+// ---- agent tasks (the runtime owns every run; a client only lists and steers them)
+public sealed record RunActionBody(int Ref, string Action, string? Text = null);
+
+public sealed record RunDto(
+    int Ref, string Goal, string Status, string Origin, int StepsDone, int StepsTotal, string? CurrentStep, string? Question, string? LastEvent, string? Result);
+
+public sealed record RunListDto(IReadOnlyList<RunDto> Items);
 
 /// <summary>A domain-significant scheduling event (never a timer tick): created, paused, due, delivered, failed, skipped ...</summary>
 public sealed record ScheduleEventDto(string Kind, int Ref, string Title, string? Detail, bool Late);

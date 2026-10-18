@@ -194,6 +194,13 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
         utterance = LocalInputText.Strip(utterance);
         var arabicInput = utterance.Any(c => c is >= '\u0600' and <= '\u06FF');
 
+        // Agent tasks first: only the explicit forms ("work on this task: ...", the bare "pause the task", "agent task 3") match, and the
+        // scheduler's numbered "task 2" / "reminder 3" never do, so nothing that means a schedule is taken.
+        if (LocalTaskIntents.TryMatch(utterance, arabicInput) is { } task)
+        {
+            return task;
+        }
+
         // Scheduling ("remind me ...", "every day at ...", "cancel reminder 2") comes before memory so "ذكرني" is a reminder.
         if (LocalScheduleIntents.TryMatch(utterance, arabicInput) is { } scheduling)
         {

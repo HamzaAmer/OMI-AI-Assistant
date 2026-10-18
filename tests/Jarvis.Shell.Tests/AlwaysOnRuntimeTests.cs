@@ -153,6 +153,9 @@ internal sealed class RuntimeFixture : IAsyncDisposable
     /// <summary>The personal agent of this runtime when it was started with scheduling (same database, a manual clock).</summary>
     public PersonalAgent? Agent { get; set; }
 
+    /// <summary>The agent runtime of this runtime when a test gives one (the hidden agent_task tool is registered for it).</summary>
+    public Jarvis.Agents.AgentRuntime? Tasks { get; set; }
+
     /// <summary>The scripted text provider of this runtime (its recorded user texts prove whether a command ever reached a model).</summary>
     public RoutedLlm Llm { get; private set; } = null!;
 
@@ -201,6 +204,11 @@ internal sealed class RuntimeFixture : IAsyncDisposable
                 },
                 _ => "Working"),
         ]);
+        if (Tasks is not null)
+        {
+            Registry.Register(AgentTaskTools.CreateAll(() => Tasks));
+        }
+
         var llm = new RoutedLlm(plan ?? (_ => null), text => answer ?? "from model: " + text, fail);
         Llm = llm;
         var scheduler = new CommandScheduler(6);
@@ -235,6 +243,7 @@ internal sealed class RuntimeFixture : IAsyncDisposable
             Scheduler = scheduler,
             Schedules = Scheduler,
             Agent = Agent,
+            Tasks = Tasks,
             Authority = authority,
             Memory = Memory,
             Status = new FixedStatus(),

@@ -660,6 +660,52 @@ public sealed class BrainService
         }
     }
 
+    // Set only while an agent run's call is handled: the agent is told when the owner is about to be asked and what they answered.
+    private sealed record AgentApprovalHooks(Func<ApprovalRequest, Task>? Requested, Func<bool, Task>? Resolved);
+
+    private static readonly AsyncLocal<AgentApprovalHooks?> AgentApproval = new();
+
+    /// <summary>
+    /// Runs one tool call for an agent run through the SAME pipeline as any command (registry validation, classification, approval, audit,
+    /// runtime), as its own command so the clients show it like one. The agent chose the call; it executes nothing itself.
+    /// </summary>
+    public async Task<ToolResult> RunAgentToolAsync(
+        string commandId,
+        string origin,
+        string summary,
+        ToolCall call,
+        IExecutionTrace? trace,
+        Func<ApprovalRequest, Task>? approvalRequested,
+        Func<bool, Task>? approvalResolved,
+        CancellationToken cancellationToken = default)
+    {
+        using var scope = CommandScope.Begin(commandId);
+        using var originScope = CommandOrigin.Begin(origin);
+        using var traced = trace is null ? null : ExecutionTrace.Begin(trace);
+        _registry.NotifyCommandStarted(commandId);
+        Notify(o => o.CommandStarted(commandId, summary, origin));
+        AgentApproval.Value = new AgentApprovalHooks(approvalRequested, approvalResolved);
+        try
+        {
+            // Not bounded here: an agent reads the structured result whole and bounds it itself, in a way that keeps what matters and says
+            // what was left out. The chat path's blind cut would destroy the structure the agent needs (and any completeness it could report).
+            var result = await HandleAsync(commandId, call, cancellationToken);
+            var reply = new BrainReply(result.Success ? "Done." : "Not done.", false, !result.Success, null, 1)
+            {
+                Route = "agent",
+                Execution = new ExecutionOutcome(result.Disposition, result.ExecutionRef),
+            };
+            Notify(o => o.CommandFinished(commandId, reply));
+            return result;
+        }
+        finally
+        {
+            AgentApproval.Value = null;
+            _ = TakeExecution(commandId);
+            _registry.NotifyCommandEnded(commandId);
+        }
+    }
+
     private async Task<ToolResult> HandleAsync(string commandId, ToolCall call, CancellationToken cancellationToken)
     {
         var result = await HandleObservedAsync(commandId, call, cancellationToken);
@@ -721,8 +767,20 @@ public sealed class BrainService
             if (tool.SafetyOf(arguments) is not (ToolSafety.ReadOnlySafe or ToolSafety.LowRiskAction))
             {
                 var fingerprint = ApprovalFingerprint.Of(tool.Name, arguments);
-                var decision = await _approval.RequestAsync(
-                    new ApprovalRequest(call.Id, tool.Name, tool.Describe(arguments), arguments.Display, fingerprint, arguments.Canonical, commandId), cancellationToken);
+                var approvalRequest = new ApprovalRequest(call.Id, tool.Name, tool.Describe(arguments), arguments.Display, fingerprint, arguments.Canonical, commandId);
+                var agentHooks = AgentApproval.Value;
+                if (agentHooks?.Requested is { } requested)
+                {
+                    // An agent run saves itself as "waiting for approval" BEFORE the owner is asked.
+                    await requested(approvalRequest);
+                }
+
+                var decision = await _approval.RequestAsync(approvalRequest, cancellationToken);
+                if (agentHooks?.Resolved is { } resolved)
+                {
+                    await resolved(decision is { Approved: true });
+                }
+
                 if (decision is null || decision.CallId != call.Id || decision.Fingerprint != fingerprint)
                 {
                     return ToolResult.Error("Not executed: the approval did not match this exact request.").With(ExecutionDisposition.PolicyDenied);

@@ -20,6 +20,7 @@
     <ProjectReference Include="..\Jarvis.Scheduling\Jarvis.Scheduling.csproj" />
     <ProjectReference Include="..\Jarvis.Intelligence\Jarvis.Intelligence.csproj" />
     <ProjectReference Include="..\Jarvis.Voice\Jarvis.Voice.csproj" />
+    <ProjectReference Include="..\Jarvis.Agents\Jarvis.Agents.csproj" />
   </ItemGroup>
 
   <ItemGroup>

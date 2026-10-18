@@ -22,6 +22,9 @@ public sealed class RuntimeParts
     /// <summary>The personal agent (projects, goals, follow-ups, focus). Owned by the runtime; clients read and ask for a few actions.</summary>
     public Jarvis.Intelligence.PersonalAgent? Agent { get; init; }
 
+    /// <summary>The agent runtime (durable multi-step runs). Owned by the runtime; clients list and steer them.</summary>
+    public Jarvis.Agents.AgentRuntime? Tasks { get; init; }
+
     public required CommandScheduler Scheduler { get; init; }
 
     public required IApprovalAuthority Authority { get; init; }
@@ -103,6 +106,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         if (parts.Agent is { } agent)
         {
             agent.Changed += OnAgentEvent;
+        }
+
+        if (parts.Tasks is { } tasks)
+        {
+            tasks.Changed += OnRunsChanged;
         }
 
         parts.Authority.Raised += OnApprovalRaised;
@@ -295,6 +303,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
                 client.Enqueue(IpcEnvelope.Create(Msg.EvAgent, AgentSnapshot()));
             }
 
+            if (_parts.Tasks is not null)
+            {
+                client.Enqueue(IpcEnvelope.Create(Msg.EvRuns, RunList()));
+            }
+
             if (_voiceState is { } voiceState)
             {
                 client.Enqueue(IpcEnvelope.Create(Msg.EvVoice, voiceState));
@@ -439,6 +452,12 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
                     break;
                 case Msg.ScheduleAct when request.Read<ScheduleActionBody>() is { } act && _parts.Schedules is { } schedules:
                     Reply(new AckReply(ActOnSchedule(schedules, act)));
+                    break;
+                case Msg.Runs when _parts.Tasks is not null:
+                    Reply(RunList());
+                    break;
+                case Msg.RunAct when request.Read<RunActionBody>() is { } runAct && _parts.Tasks is { } tasks:
+                    Reply(new AckReply(ActOnRun(tasks, runAct)));
                     break;
                 case Msg.Agent when _parts.Agent is not null:
                     Reply(AgentSnapshot());
@@ -666,6 +685,31 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         return new ScheduleListDto(items);
     }
 
+    private RunListDto RunList() => _parts.Tasks is { } tasks
+        ? new RunListDto([.. tasks.Summaries(activeOnly: false, 12).Select(s => new RunDto(
+            s.Ref, s.Goal, s.Status.ToString(), s.Origin, s.StepsDone, s.StepsTotal, s.CurrentStep, s.Question, s.LastEvent, s.Result))])
+        : new RunListDto([]);
+
+    private void OnRunsChanged() => Publish(IpcEnvelope.Create(Msg.EvRuns, RunList()));
+
+    // A client steers a run by its short number; the runtime decides whether the action applies. Starting one is a command, not an action here.
+    private static bool ActOnRun(Jarvis.Agents.AgentRuntime tasks, RunActionBody act)
+    {
+        if (tasks.ByRef(act.Ref) is not { } run)
+        {
+            return false;
+        }
+
+        return act.Action switch
+        {
+            "pause" => tasks.Pause(run.Id),
+            "resume" => tasks.Resume(run.Id),
+            "cancel" => tasks.Cancel(run.Id),
+            "answer" => act.Text is { Length: > 0 } text && tasks.Answer(run.Id, text),
+            _ => false,
+        };
+    }
+
     private static bool ActOnSchedule(Jarvis.Scheduling.SchedulerService schedules, ScheduleActionBody act)
     {
         if (schedules.Find(act.Ref) is not { } task)
@@ -812,6 +856,11 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         if (_parts.Agent is { } ownedAgent)
         {
             ownedAgent.Changed -= OnAgentEvent;
+        }
+
+        if (_parts.Tasks is { } ownedTasks)
+        {
+            ownedTasks.Changed -= OnRunsChanged;
         }
 
         foreach (var source in _correlations.Values)
