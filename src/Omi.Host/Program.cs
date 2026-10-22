@@ -93,7 +93,7 @@ public static class Program
     }
 
     /// <summary>Discovers the installed applications in the background at startup, so the first "open Spotify" does not wait for it.</summary>
-    private static void WarmUpApplicationCatalog() => _ = Task.Run(ApplicationCatalog.Default.Refresh);
+    private static void WarmUpApplicationCatalog() => ApplicationCatalog.Default.WarmUp();
 
     public static int Run(string[] args, IClock clock, ISystemStatusProvider systemStatus, TextWriter output, TextWriter error)
     {

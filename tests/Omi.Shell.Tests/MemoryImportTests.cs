@@ -79,6 +79,7 @@ internal sealed class ImportRig : IDisposable
     }
 }
 
+[Collection("LatencySensitive")]
 public class MemoryImportTests
 {
     private const string Profile = """

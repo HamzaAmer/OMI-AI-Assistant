@@ -729,6 +729,49 @@ public class AlwaysOnRuntimeTests
     }
 
     [Fact]
+    public async Task A_runtime_that_was_just_launched_is_given_time_to_open_its_pipe_instead_of_being_launched_again()
+    {
+        var launcher = new CountingLauncher();
+        await using var runtime = new RemoteRuntime("OMI.Test.none." + Guid.NewGuid().ToString("N"), launcher);
+        runtime.Start();
+
+        await Task.Delay(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, launcher.Launches);
+    }
+
+    [Fact]
+    public async Task Auto_start_is_bounded_a_missing_runtime_is_launched_at_most_three_times()
+    {
+        var launcher = new CountingLauncher();
+        await using var runtime = new RemoteRuntime("OMI.Test.none." + Guid.NewGuid().ToString("N"), launcher);
+        runtime.Start();
+
+        await Task.Delay(TimeSpan.FromSeconds(6));
+
+        Assert.InRange(launcher.Launches, 1, 3);
+        Assert.NotEqual(RuntimeLink.Connected, runtime.Link);
+    }
+
+    private sealed class CountingLauncher : IRuntimeLauncher
+    {
+        private int _count;
+
+        public int Launches => Volatile.Read(ref _count);
+
+        public bool TryLaunch()
+        {
+            Interlocked.Increment(ref _count);
+            return true;
+        }
+    }
+}
+
+/// <summary>The local link's speed budgets, measured on their own so the numbers belong to OMI and not to the tests running beside it.</summary>
+[Collection("LatencySensitive")]
+public class RuntimeLatencyTests
+{
+    [Fact]
     public async Task Connecting_pinging_and_a_local_command_are_fast()
     {
         await using var f = RuntimeFixture.Create();
@@ -765,44 +808,6 @@ public class AlwaysOnRuntimeTests
         Assert.True(connect < 3000, $"connect {connect} ms");
         Assert.True(ping < 50, $"ping {ping} ms");
         Assert.True(local < 1500, $"local {local} ms");
-    }
-
-    [Fact]
-    public async Task A_runtime_that_was_just_launched_is_given_time_to_open_its_pipe_instead_of_being_launched_again()
-    {
-        var launcher = new CountingLauncher();
-        await using var runtime = new RemoteRuntime("OMI.Test.none." + Guid.NewGuid().ToString("N"), launcher);
-        runtime.Start();
-
-        await Task.Delay(TimeSpan.FromSeconds(5));
-
-        Assert.Equal(1, launcher.Launches);
-    }
-
-    [Fact]
-    public async Task Auto_start_is_bounded_a_missing_runtime_is_launched_at_most_three_times()
-    {
-        var launcher = new CountingLauncher();
-        await using var runtime = new RemoteRuntime("OMI.Test.none." + Guid.NewGuid().ToString("N"), launcher);
-        runtime.Start();
-
-        await Task.Delay(TimeSpan.FromSeconds(6));
-
-        Assert.InRange(launcher.Launches, 1, 3);
-        Assert.NotEqual(RuntimeLink.Connected, runtime.Link);
-    }
-
-    private sealed class CountingLauncher : IRuntimeLauncher
-    {
-        private int _count;
-
-        public int Launches => Volatile.Read(ref _count);
-
-        public bool TryLaunch()
-        {
-            Interlocked.Increment(ref _count);
-            return true;
-        }
     }
 }
 

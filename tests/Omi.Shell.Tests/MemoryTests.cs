@@ -213,7 +213,12 @@ public class PersonalMemoryStoreTests
     public async Task Simultaneous_updates_of_one_key_leave_exactly_one_active_value()
     {
         using var rig = new MemRig();
-        await Task.WhenAll(Enumerable.Range(0, 30).Select(i => Task.Run(() => rig.Memory.Save(Pref("preferred_response_style", "style" + i), i % 2 == 0 ? "desktop" : "telegram"))));
+        // Dedicated threads, not the shared pool: 30 saves blocking on one lock would starve every other test running beside this one.
+        await Task.WhenAll(Enumerable.Range(0, 30).Select(i => Task.Factory.StartNew(
+            () => rig.Memory.Save(Pref("preferred_response_style", "style" + i), i % 2 == 0 ? "desktop" : "telegram"),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default)));
 
         var only = Assert.Single(rig.Memory.List());
         Assert.StartsWith("style", only.Value);
@@ -245,6 +250,7 @@ public class PersonalMemoryStoreTests
     }
 }
 
+[Collection("LatencySensitive")]
 public class MemoryLatencyTests
 {
     [Fact]

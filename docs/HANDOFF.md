@@ -5,7 +5,9 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
 ## Where things are
 
 - Repo: `C:\development\OMI-AI-Assistant` = GitHub `HamzaAmer/OMI-AI-Assistant` (private). Default branch `main`.
-  Work branches so far: `omi/command-center-voice-rename`, `omi/settings-backup-installer`, `omi/proactive-brief-headsup` (all merged into `main`).
+  Work branches so far: `omi/command-center-voice-rename`, `omi/settings-backup-installer`, `omi/proactive-brief-headsup`,
+  `omi/flaky-tests-ci` (all merged into `main`).
+- CI: GitHub Actions `.github/workflows/ci.yml` on every push and pull request to `main` (see Done 8).
 - The GitHub repo `HamzaAmer/jarvis` is NOT this project (a gold-trading Pine Script indicator). Leave it alone.
 - The old local folder `C:\development\Jarvis` is an obsolete copy (only build output differs); the owner deletes it.
 - This laptop belongs to the owner's brother. The owner will move to a new PC (see README "Install OMI on a new PC").
@@ -36,21 +38,48 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
      "وقف التنبيه قبل المواعيد", "شن إعدادات المبادرة" (and English equivalents). The language of the last change is the notices' language.
    - Not done: no Settings-page controls yet (commands only); the Desktop hides a notice whose text it already showed in the same run
      (`RemoteRuntime._seenNotices`), so an identical weekly heads-up shows once per Desktop run (Telegram always gets it).
+8. Flaky tests fixed and CI added (branch `omi/flaky-tests-ci`).
+   - Cause (measured, not guessed): thread-pool starvation in the test process. A probe saw work wait up to 17-30 s for a pool
+     thread; thread stacks showed most blocked pool threads inside the app-catalog scan (Shell COM over the Start menu and the Apps
+     folder): every `RuntimeComposition.Build` started another full scan, so several ran at once. Then any `Until(..., 10)` or a 5 s
+     IPC request could time out, whichever test happened to be waiting.
+   - Fixes: `ApplicationCatalog.Refresh` never overlaps (a caller that arrives during a scan takes its result) and `WarmUp()`
+     scans once per process; `IpcClient.ConnectAsync` no longer uses `NamedPipeClientStream.ConnectAsync` (a synchronous connect
+     loop that holds and spins a pool thread for the whole timeout while no runtime listens): short probes with thread-free pauses;
+     `IpcClient.DisposeAsync` is idempotent (a real race: the run loop and `RemoteRuntime.DisposeAsync` both closed one client);
+     the 30-way memory concurrency test uses its own threads instead of the shared pool.
+   - Wall-clock budget tests (connect/ping/local command, provider deadlines, memory and import speed) are in the
+     `LatencySensitive` collection, which now has a real `CollectionDefinition(DisableParallelization = true)` (before, the tag
+     had no definition and ran in parallel like everything else). Budgets are unchanged.
+   - Proof: `tests/Omi.Shell.Tests` passed 407/407 in 3 full runs in a row, and `tests/Omi.Voice.Tests` 3 in a row (one project at a
+     time). The 2 Voice failures the previous session saw did not reproduce (that project already runs its tests serially); they were
+     most likely the same load from other projects running beside it, which CI avoids by running one project at a time.
+   - CI (`.github/workflows/ci.yml`): `windows-latest`, .NET SDK 10.0.x, `dotnet build Omi.sln -c Release -warnaserror`, then each
+     test project one at a time, TRX results uploaded. No secrets. The only live tests (`[LiveFact]`, `ControlLiveTests.cs`) skip
+     unless `OMI_LIVE=1`, which CI never sets.
 
 ## Agreed priorities (owner said: do them in this order)
 
 1. ~~Stabilize: commit, fix the two failing tests~~ (done). Still open: the owner's own week of real voice use.
 2. ~~Settings screen for keys + backup + installer~~ (done; `install.ps1` was syntax-checked, not run on this borrowed PC).
 3. ~~Simple proactivity — morning brief and heads-up before appointments~~ (done; see Done 7). Still open: the owner's real use of it.
-4. **Next: calendar and email integrations** (ask the owner which accounts: Google / Microsoft). Calendar events should feed
+   ~~Fix the flaky tests and add CI~~ (done; see Done 8).
+4. **Next: calendar and email = Google** (owner decided: Gmail + Google Calendar; not Microsoft). Calendar events should feed
    `Proactivity.Today` and `HeadsUpsDue` the same way reminders do.
-5. Vision: screenshot to a vision model, under the same approval system.
-Later: mobile access, permission "modes", an always-on neural wake word, same-breath "Hey Omi, <command>".
+5. Direct web search / live information (weather, news, prices).
+6. Local model provider — **postponed until the owner's new PC**: Ollama as the last fallback in the provider chain, localhost only,
+   model from `OMI_OLLAMA_MODEL`, through the existing `OpenAiCompatibleLlmClient`.
+7. Automatic periodic encrypted backup (the `.omibackup` format that exists today, on a schedule).
+8. Vision: screenshot to a vision model, under the same approval system.
+Later: semantic search in the owner's documents, auto-update, crash reports, mobile access, permission "modes", an always-on neural
+wake word, same-breath "Hey Omi, <command>".
 
 ## Known issues
 
-- `tests/Omi.Shell.Tests`: a few runtime timing tests fail under full-suite load (a different 2–3 each run) and pass alone.
-  Worth fixing (make them load-independent) before trusting CI.
+- Fixed: the Shell runtime timing tests that failed under full-suite load (see Done 8). If one ever flakes again, first look for
+  something blocking thread-pool threads (sync COM, `.GetResult()`, a lock held across I/O) before raising a timeout.
+- Still sync-over-async by design: `RemoteRuntime.Decide`, `IAppSource.Read`, `Prepare` and `Fire` block their caller on an IPC
+  request (bounded by 2-15 s timeouts). Fine from the UI today; make them async if they ever run on pool threads in bulk.
 - Same-breath wake + command is not implemented on purpose (would send room speech to cloud STT).
 
 ## How to work with the owner
@@ -59,4 +88,5 @@ Later: mobile access, permission "modes", an always-on neural wake word, same-br
 - Long English task prompts are common; follow their required report format exactly.
 - Commit on a branch, then fast-forward `main` and push when a priority is finished (the owner approved this flow).
 - Never put keys or personal data in the repo. Never reintroduce the old name except in the legacy carry-over code.
-- Build: `dotnet build Omi.sln -c Release` must stay at 0 warnings, 0 errors. Run test projects one at a time.
+- Build: `dotnet build Omi.sln -c Release` must stay at 0 warnings, 0 errors (CI enforces it). Run test projects one at a time.
+- A running OMI (Desktop + RuntimeHost from `src\Omi.Desktopin\Release`) locks that folder: close it before a Release build.

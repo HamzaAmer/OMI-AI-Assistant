@@ -97,7 +97,7 @@ public static class RuntimeComposition
     public static RuntimeBuild Build(Func<string, string?> env, string dataDirectory, Action<string> log, bool layerVoiceEnvironment = false)
     {
         log("startup: configuration");
-        _ = Task.Run(ApplicationCatalog.Default.Refresh);
+        ApplicationCatalog.Default.WarmUp();
         log("startup: database and memory");
         var runtime = LocalRuntime.Create(dataDirectory);
         var computer = runtime.Computer;

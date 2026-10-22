@@ -78,8 +78,11 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private readonly IReadOnlyList<IApplicationSource> _sources;
     private readonly object _gate = new();
+    private readonly object _scanGate = new();
     private IReadOnlyList<AppEntry>? _entries;
     private DateTimeOffset _loadedAt;
+    private long _scans;
+    private int _warmedUp;
 
     public ApplicationCatalog(IEnumerable<IApplicationSource> sources)
     {
@@ -91,13 +94,37 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     public int Count => Entries().Count(e => !e.Restricted);
 
+    /// <summary>
+    /// Scans the machine again. Scans never overlap: a full scan is slow COM work on the calling thread, so a caller that arrives while
+    /// one runs waits for it and takes its result instead of starting another.
+    /// </summary>
     public void Refresh()
     {
-        var built = Build(_sources);
-        lock (_gate)
+        var seen = Interlocked.Read(ref _scans);
+        lock (_scanGate)
         {
-            _entries = built;
-            _loadedAt = DateTimeOffset.UtcNow;
+            if (Interlocked.Read(ref _scans) != seen)
+            {
+                return;
+            }
+
+            var built = Build(_sources);
+            lock (_gate)
+            {
+                _entries = built;
+                _loadedAt = DateTimeOffset.UtcNow;
+            }
+
+            Interlocked.Increment(ref _scans);
+        }
+    }
+
+    /// <summary>Starts the first scan in the background, once per catalog: every runtime start asks, only the first one scans.</summary>
+    public void WarmUp()
+    {
+        if (Interlocked.Exchange(ref _warmedUp, 1) == 0)
+        {
+            _ = Task.Run(Refresh);
         }
     }
 

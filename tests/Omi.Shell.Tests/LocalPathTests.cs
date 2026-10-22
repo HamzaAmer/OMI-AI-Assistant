@@ -513,6 +513,7 @@ public class LocalPathTests
     }
 }
 
+[Collection("LatencySensitive")]
 public class ProviderLatencyTests
 {
     private sealed class Provider(Func<int, CancellationToken, Task<LlmResponse>> behavior) : ILlmClient

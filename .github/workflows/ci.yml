@@ -1,0 +1,83 @@
+# Builds OMI and runs every test project on Windows for each push and pull request to main.
+#
+# What the tests need: nothing outside the runner. Text, voice and Telegram are faked in the tests (scripted LLM, fake
+# microphone/speaker/STT/TTS, a scripted Telegram API); runtimes use temp folders and per-test named pipes.
+# The only tests that touch the real machine or the network are the [LiveFact] tests in Omi.Infrastructure.Tests
+# (ControlLiveTests.cs). They skip themselves unless OMI_LIVE=1, and this workflow never sets it.
+# No secrets are used or needed: no keys, no Telegram token, no provider accounts.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # The runtime, Desktop and several tests are Windows-only (net10.0-windows10.0.19041.0: WPF, DPAPI, named pipes, WinMM).
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The repo has no global.json; all projects target net10.0 / net10.0-windows10.0.19041.0 (built locally with SDK 10.0.4xx).
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: dotnet restore Omi.sln
+
+      # Any warning fails the build (the projects already set TreatWarningsAsErrors; -warnaserror also covers MSBuild warnings).
+      - name: Build (Release, warnings are errors)
+        run: dotnet build Omi.sln -c Release --no-restore -warnaserror -p:TreatWarningsAsErrors=true
+
+      # One test project at a time: several projects start real runtime pieces (pipes, SQLite, background loops), and running
+      # projects side by side would let them compete for the same CPU.
+      - name: Test
+        shell: pwsh
+        run: |
+          $projects = @(
+            'tests/Omi.Core.Tests',
+            'tests/Omi.Application.Tests',
+            'tests/Omi.Scheduling.Tests',
+            'tests/Omi.Intelligence.Tests',
+            'tests/Omi.Agents.Tests',
+            'tests/Omi.Brain.Tests',
+            'tests/Omi.Voice.Tests',
+            'tests/Omi.Infrastructure.Tests',
+            'tests/Omi.Shell.Tests'
+          )
+          $failed = @()
+          foreach ($project in $projects) {
+            Write-Host "::group::$project"
+            dotnet test $project -c Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFilePrefix=$(Split-Path $project -Leaf)" --results-directory TestResults
+            if ($LASTEXITCODE -ne 0) { $failed += $project }
+            Write-Host "::endgroup::"
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "::error::Failing test projects: $($failed -join ', ')"
+            exit 1
+          }
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/*.trx
+          if-no-files-found: ignore

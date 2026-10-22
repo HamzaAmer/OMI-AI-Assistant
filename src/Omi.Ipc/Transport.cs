@@ -182,6 +182,9 @@ public sealed class IpcClient : IAsyncDisposable
     private int _sequence;
     private int _closed;
 
+    // The owner's run loop and its own disposal can both close the same client; only the first does the work.
+    private int _disposed;
+
     private IpcClient(IpcChannel channel)
     {
         _channel = channel;
@@ -193,23 +196,43 @@ public sealed class IpcClient : IAsyncDisposable
 
     public bool IsConnected => Volatile.Read(ref _closed) == 0;
 
+    // How long one connection attempt may block its thread, and the thread-free pause between attempts.
+    private const int ProbeMilliseconds = 1;
+    private static readonly TimeSpan RetryPause = TimeSpan.FromMilliseconds(20);
+
     /// <summary>Connects to the runtime pipe, or returns null if nothing is listening within the timeout.</summary>
+    /// <remarks>
+    /// <see cref="NamedPipeClientStream.ConnectAsync(TimeSpan, CancellationToken)"/> is a synchronous connect loop on a thread-pool
+    /// thread: while no runtime listens it holds (and spins) that thread for the whole timeout. A Desktop that keeps reconnecting would
+    /// then starve the pool. So each attempt is a short probe, and the wait between attempts holds no thread.
+    /// </remarks>
     public static async Task<IpcClient?> ConnectAsync(string pipeName, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        try
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
         {
-            await pipe.ConnectAsync(timeout, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception failure) when (failure is TimeoutException or IOException or UnauthorizedAccessException)
-        {
-            pipe.Dispose();
-            return null;
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            try
+            {
+                pipe.Connect(ProbeMilliseconds);
+                var client = new IpcClient(new IpcChannel(pipe));
+                client._reader = Task.Run(client.ReadLoopAsync);
+                return client;
+            }
+            catch (Exception failure) when (failure is TimeoutException or IOException or UnauthorizedAccessException)
+            {
+                pipe.Dispose();
+            }
 
-        var client = new IpcClient(new IpcChannel(pipe));
-        client._reader = Task.Run(client.ReadLoopAsync);
-        return client;
+            var left = timeout - clock.Elapsed;
+            if (left <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            await Task.Delay(left < RetryPause ? left : RetryPause, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task ReadLoopAsync()
@@ -297,6 +320,11 @@ public sealed class IpcClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
         await _stop.CancelAsync();
         _channel.Dispose();
         try
