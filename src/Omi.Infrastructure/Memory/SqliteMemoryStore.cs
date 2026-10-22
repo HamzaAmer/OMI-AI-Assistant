@@ -14,11 +14,23 @@ public sealed class DpapiValueProtector : IValueProtector
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("OMI.PersonalMemory.v1");
 
+    // Values written before the product was renamed were protected under its old name. They are still read; new writes use the new one.
+    private static readonly byte[] LegacyEntropy = Encoding.UTF8.GetBytes("JARVIS.PersonalMemory.v1");
+
     public byte[] Protect(string plain) =>
         ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), Entropy, DataProtectionScope.CurrentUser);
 
-    public string Unprotect(byte[] protectedValue) =>
-        Encoding.UTF8.GetString(ProtectedData.Unprotect(protectedValue, Entropy, DataProtectionScope.CurrentUser));
+    public string Unprotect(byte[] protectedValue)
+    {
+        try
+        {
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(protectedValue, Entropy, DataProtectionScope.CurrentUser));
+        }
+        catch (CryptographicException)
+        {
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(protectedValue, LegacyEntropy, DataProtectionScope.CurrentUser));
+        }
+    }
 }
 
 /// <summary>

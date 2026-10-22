@@ -154,6 +154,21 @@ public class LegacyMigrationTests : IDisposable
     }
 
     [Fact]
+    public void A_memory_value_protected_under_the_old_product_name_is_still_readable_and_new_values_use_the_new_name()
+    {
+        var protector = new Omi.Infrastructure.Memory.DpapiValueProtector();
+        var old = System.Security.Cryptography.ProtectedData.Protect(
+            System.Text.Encoding.UTF8.GetBytes("my favourite language is C#"),
+            System.Text.Encoding.UTF8.GetBytes("JARVIS.PersonalMemory.v1"),
+            System.Security.Cryptography.DataProtectionScope.CurrentUser);
+
+        Assert.Equal("my favourite language is C#", protector.Unprotect(old));
+        Assert.Equal("new value", protector.Unprotect(protector.Protect("new value")));
+        Assert.Throws<System.Security.Cryptography.CryptographicException>(() => System.Security.Cryptography.ProtectedData.Unprotect(
+            protector.Protect("new value"), System.Text.Encoding.UTF8.GetBytes("JARVIS.PersonalMemory.v1"), System.Security.Cryptography.DataProtectionScope.CurrentUser));
+    }
+
+    [Fact]
     public void Voice_settings_saved_with_the_old_wake_words_wake_to_the_new_name_and_owner_choices_are_kept()
     {
         File.WriteAllText(
