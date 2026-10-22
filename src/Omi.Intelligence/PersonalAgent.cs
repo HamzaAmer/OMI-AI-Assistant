@@ -988,6 +988,24 @@ public sealed class PersonalAgent
 
     public AgentReply Brief()
     {
+        var (ar, en) = BriefParts(includeUpcoming: true);
+        return ar.Count == 0
+            ? AgentReply.Done("ما عندك شي معلّق. وضعك فاضي.", "Nothing is pending. You are clear.")
+            : AgentReply.Done(string.Join("\n", ar), string.Join("\n", en));
+    }
+
+    /// <summary>
+    /// The working context for the morning brief: the brief without its "upcoming" line (the brief lists the day's schedule itself), or
+    /// null when nothing is pending.
+    /// </summary>
+    public AgentReply? DailyContext()
+    {
+        var (ar, en) = BriefParts(includeUpcoming: false);
+        return ar.Count == 0 ? null : AgentReply.Done(string.Join("\n", ar), string.Join("\n", en));
+    }
+
+    private (List<string> Arabic, List<string> English) BriefParts(bool includeUpcoming)
+    {
         var focus = Focus();
         var ar = new List<string>();
         var en = new List<string>();
@@ -1014,7 +1032,7 @@ public sealed class PersonalAgent
             en.Add("Follow-ups: " + row);
         }
 
-        var upcoming = _environment?.Upcoming(3) ?? [];
+        IReadOnlyList<UpcomingItem> upcoming = includeUpcoming ? _environment?.Upcoming(3) ?? [] : [];
         if (upcoming.Count > 0)
         {
             ar.Add("القادم: " + string.Join(" | ", upcoming.Select(u => $"{u.Title} ({u.WhenArabic})")));
@@ -1043,9 +1061,7 @@ public sealed class PersonalAgent
             en.Add($"Top priority now: {top.Title} — {string.Join(", ", top.Reasons)}.");
         }
 
-        return ar.Count == 0
-            ? AgentReply.Done("ما عندك شي معلّق. وضعك فاضي.", "Nothing is pending. You are clear.")
-            : AgentReply.Done(string.Join("\n", ar), string.Join("\n", en));
+        return (ar, en);
     }
 
     // ------------------------------------------------------------------ schedule integration

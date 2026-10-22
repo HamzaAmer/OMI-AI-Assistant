@@ -153,6 +153,9 @@ internal sealed class RuntimeFixture : IAsyncDisposable
     /// <summary>The personal agent of this runtime when it was started with scheduling (same database, a manual clock).</summary>
     public PersonalAgent? Agent { get; set; }
 
+    /// <summary>The morning brief and heads-up loop of this runtime when it was started with scheduling (ticked by hand in tests).</summary>
+    public ProactiveService? Proactive { get; set; }
+
     /// <summary>The agent runtime of this runtime when a test gives one (the hidden agent_task tool is registered for it).</summary>
     public Omi.Agents.AgentRuntime? Tasks { get; set; }
 
@@ -218,6 +221,8 @@ internal sealed class RuntimeFixture : IAsyncDisposable
         var authority = new TelegramApprovalAuthority(gate);
         Authority = authority;
         RuntimeActivityChannel? desktopReminders = null;
+        RuntimeNoticeChannel? desktopNotices = null;
+        Proactive = null;
         if (scheduleTime is not null)
         {
             Scheduler?.Dispose();
@@ -235,6 +240,10 @@ internal sealed class RuntimeFixture : IAsyncDisposable
                 authority,
                 null,
                 new JournalExecutionFacts(new ExecutionJournal(database)));
+            var proactivity = new Proactivity(Scheduler);
+            Registry.Register(ProactiveTools.CreateAll(proactivity, Agent));
+            desktopNotices = new RuntimeNoticeChannel();
+            Proactive = new ProactiveService(proactivity, Agent, [desktopNotices, new TelegramNoticeChannel(Api, Owner)], scheduleTime);
         }
 
         var parts = new RuntimeParts
@@ -260,6 +269,8 @@ internal sealed class RuntimeFixture : IAsyncDisposable
                     Parts = parts,
                     Telegram = polling ? Transport : null,
                     DesktopReminders = desktopReminders,
+                    Proactive = Proactive,
+                    DesktopNotices = desktopNotices,
                     Voice = bridge is null ? null : VoiceFactory!(bridge),
                     VoiceBridge = bridge,
                 },

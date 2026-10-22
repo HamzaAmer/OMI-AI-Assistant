@@ -201,6 +201,12 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             return task;
         }
 
+        // The owner's proactivity controls come before scheduling, so "ذكرني قبل المواعيد بـ 30 دقيقة" is a setting, not a reminder.
+        if (LocalProactiveIntents.TryMatch(utterance, arabicInput) is { } proactive)
+        {
+            return proactive;
+        }
+
         // Scheduling ("remind me ...", "every day at ...", "cancel reminder 2") comes before memory so "ذكرني" is a reminder.
         if (LocalScheduleIntents.TryMatch(utterance, arabicInput) is { } scheduling)
         {

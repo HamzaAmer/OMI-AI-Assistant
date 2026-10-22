@@ -774,11 +774,15 @@ public sealed class RuntimeIpcService : IBrainObserver, IDisposable
         lines.AddRange(agent.Surface().Select(s => s.English));
         foreach (var line in lines)
         {
-            Record(null, IpcEnvelope.Create(Msg.EvAgentNotice, new AgentNoticeEvent(line)));
+            RecordNotice(line);
         }
 
         return lines;
     }
+
+    /// <summary>The local delivery sink of proactive notices: recorded like any activity, so a Desktop that connects later still sees it.</summary>
+    public void RecordNotice(string text) =>
+        Record(null, IpcEnvelope.Create(Msg.EvAgentNotice, new AgentNoticeEvent(text)));
 
     private void OnScheduleEvent(Omi.Scheduling.ScheduleEvent e)
     {

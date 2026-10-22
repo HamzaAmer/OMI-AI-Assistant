@@ -79,6 +79,12 @@ public sealed class RuntimeBuild : IDisposable
     /// <summary>The local reminder sink the IPC service attaches itself to.</summary>
     public RuntimeActivityChannel? DesktopReminders { get; init; }
 
+    /// <summary>The morning brief and heads-ups (null without scheduling). It only tells the owner; it never acts.</summary>
+    public ProactiveService? Proactive { get; init; }
+
+    /// <summary>The local sink of proactive notices the IPC service attaches itself to.</summary>
+    public RuntimeNoticeChannel? DesktopNotices { get; init; }
+
     /// <summary>Receives provider-failover diagnostic lines once the IPC service exists.</summary>
     public Action<string> ProviderSink { get; set; } = _ => { };
 
@@ -137,6 +143,9 @@ public static class RuntimeComposition
         var agent = new PersonalAgent(new SqliteAgentStore(new SqliteDatabase(runtime.DatabasePath)), TimeProvider.System, agentEnvironment);
         registry.Register(ScheduleTools.CreateAll(schedules, new FocusScheduleLinker(agent)));
         registry.Register(AgentTools.CreateAll(agent));
+        // Proactivity: the owner's limits for the morning brief and heads-ups, changed only by the owner's own explicit commands.
+        var proactivity = new Proactivity(schedules);
+        registry.Register(ProactiveTools.CreateAll(proactivity, agent));
 
         // Agent tasks (multi-step work): started and steered by the deterministic router through this hidden tool. The runtime itself needs
         // the Brain, so the tool reaches it lazily.
@@ -219,6 +228,16 @@ public static class RuntimeComposition
         schedules.Handler = new ScheduledOccurrenceHandler(
             channels, (request, trace, ct) => RunScheduledAsync(scheduler, brain, request, trace, ct), authority, log, new JournalExecutionFacts(runtime.Journal));
 
+        // The morning brief and heads-ups reach the owner on the same channels as reminders.
+        var desktopNotices = new RuntimeNoticeChannel();
+        var noticeChannels = new List<INoticeChannel> { desktopNotices };
+        if (api is not null)
+        {
+            noticeChannels.Add(new TelegramNoticeChannel(api, owner));
+        }
+
+        var proactive = new ProactiveService(proactivity, agent, noticeChannels, TimeProvider.System, log);
+
         var parts = new RuntimeParts
         {
             Schedules = schedules,
@@ -259,7 +278,11 @@ public static class RuntimeComposition
             }
         }
 
-        var result = new RuntimeBuild { Parts = parts, Telegram = transport, Resources = http, DesktopReminders = desktopReminders, Voice = voice, VoiceBridge = voiceBridge };
+        var result = new RuntimeBuild
+        {
+            Parts = parts, Telegram = transport, Resources = http, DesktopReminders = desktopReminders, Voice = voice, VoiceBridge = voiceBridge,
+            Proactive = proactive, DesktopNotices = desktopNotices,
+        };
         holder.Target = result;
         return result;
     }
@@ -400,6 +423,11 @@ public sealed class RuntimeHostApp : IAsyncDisposable
                 reminders.Sink = service.RecordReminder;
             }
 
+            if (build.DesktopNotices is { } notices)
+            {
+                notices.Sink = service.RecordNotice;
+            }
+
             var pipeName = options.PipeName ?? IpcProtocol.PipeName(options.DataDirectory);
             var server = new IpcServer(pipeName, service.HandleConnectionAsync);
             var app = new RuntimeHostApp(instance, build, service, server, log) { PipeName = pipeName };
@@ -429,6 +457,7 @@ public sealed class RuntimeHostApp : IAsyncDisposable
             // Agent tasks pick up where a restart left them: waiting stays waiting, paused stays paused, interrupted work is made safe first.
             build.Parts.Tasks?.Recover();
             service.RaiseAgentNotices();
+            build.Proactive?.Start();
             log("startup: ready");
             problem = null;
             return app;
@@ -512,6 +541,11 @@ public sealed class RuntimeHostApp : IAsyncDisposable
 
         try
         {
+            if (_build.Proactive is { } proactive)
+            {
+                await proactive.StopAsync();
+            }
+
             if (_build.Parts.Schedules is { } schedules)
             {
                 await schedules.StopAsync();
@@ -535,6 +569,7 @@ public sealed class RuntimeHostApp : IAsyncDisposable
         }
 
         _service.Dispose();
+        _build.Proactive?.Dispose();
         _build.Voice?.Dispose();
         _build.Dispose();
         _cancel.Dispose();
