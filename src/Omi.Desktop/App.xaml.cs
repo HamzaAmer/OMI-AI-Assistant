@@ -51,7 +51,7 @@ public partial class App : System.Windows.Application
         var launcher = launcherPath is null ? null : new ProcessRuntimeLauncher(launcherPath);
         var (core, runtime) = RemoteShell.Create(new WpfDispatcher(Dispatcher), IpcProtocol.PipeName(_dataDirectory), launcher, line => WriteLog("desktop.log", line));
         _runtime = runtime;
-        var model = new MainViewModel(core, new ShellSettingsStore(Path.Combine(_dataDirectory, "desktop-settings.json")), runtime, launcherPath);
+        var model = new MainViewModel(core, new ShellSettingsStore(Path.Combine(_dataDirectory, "desktop-settings.json")), runtime, launcherPath, _dataDirectory);
         model.MigrateLegacyStartup();
         _window = new MainWindow(model, useTray: true);
         if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))

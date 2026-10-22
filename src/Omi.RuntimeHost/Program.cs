@@ -25,6 +25,15 @@ internal static class Program
             Environment.Exit(1);
         };
 
+        // A backup the owner chose to restore is applied now, before anything opens the database; then the keys saved on the Settings
+        // page are put into this process's environment, where every part of OMI reads them (a saved key wins over a Windows variable).
+        if (OmiBackup.ApplyPendingRestore(dataDirectory) is { } restored)
+        {
+            log.Write(restored);
+        }
+
+        log.Write($"startup: {OwnerSettings.ApplyToEnvironment(dataDirectory)} saved settings applied");
+
         var app = RuntimeHostApp.Start(new RuntimeStartOptions { DataDirectory = dataDirectory, LayerVoiceEnvironment = true }, out var problem);
         if (app is null)
         {

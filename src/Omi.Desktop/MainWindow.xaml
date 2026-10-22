@@ -40,6 +40,7 @@
             <local:SchedulesView Visibility="{Binding Center.IsSchedules, Converter={StaticResource BoolToVisibility}}" />
             <local:MemoryView Visibility="{Binding Center.IsMemory, Converter={StaticResource BoolToVisibility}}" />
             <local:SystemView Visibility="{Binding Center.IsSystem, Converter={StaticResource BoolToVisibility}}" />
+            <local:SettingsView Visibility="{Binding Center.IsSettings, Converter={StaticResource BoolToVisibility}}" />
         </Grid>
 
         <local:ResultHost Grid.Row="3" Grid.Column="1" MaxHeight="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType={x:Type Window}}, Converter={StaticResource FractionOf}, ConverterParameter=0.28}" Visibility="{Binding Center.ChatOpen, Converter={StaticResource BoolToVisibility}}" />

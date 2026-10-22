@@ -138,6 +138,28 @@ public class HomeLayoutContractTests
     }
 
     [Fact]
+    public void Settings_is_its_own_page_reached_from_the_rail_and_never_binds_a_secret_to_the_screen()
+    {
+        var rig = new CcRig();
+        rig.Center.SelectCommand.Execute("Settings");
+        Assert.True(rig.Center.IsSettings);
+        Assert.False(rig.Center.IsHome);
+
+        Assert.Contains("<local:SettingsView", View("MainWindow.xaml"));
+        Assert.Contains("Center.IsSettings", View("MainWindow.xaml"));
+        Assert.Contains("CommandParameter=\"Settings\"", View("CommandRail.xaml"));
+
+        var page = View("SettingsView.xaml");
+        Assert.DoesNotContain("Password=\"{Binding", page);
+        Assert.Contains("Visibility=\"{Binding Secret", page);
+        Assert.Contains("Visibility=\"{Binding Plain", page);
+        Assert.Contains("SaveCommand", page);
+        Assert.Contains("CopyFromEnvironmentCommand", page);
+        Assert.Contains("OnExport", page);
+        Assert.Contains("OnRestore", page);
+    }
+
+    [Fact]
     public void The_core_has_a_hit_surface_so_a_click_reaches_its_command()
     {
         var core = View("OmiCoreControl.cs");

@@ -61,6 +61,10 @@ public sealed class SelfTest
                 case "WAIT":
                     await Task.Delay(TimeSpan.FromSeconds(double.Parse(rest, System.Globalization.CultureInfo.InvariantCulture)));
                     break;
+                case "MODULE":
+                    // Opens a page (Home, Agents, System, Settings...) so the snapshot shows it. Navigation only.
+                    await ui.InvokeAsync(() => model.Center.SelectCommand.Execute(rest));
+                    break;
 #if DEBUG
                 case "STATE":
                     // A debug build only: step the Core through its states so every one of them can be reviewed.

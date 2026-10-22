@@ -15,6 +15,7 @@ public enum CommandModule
     Schedules,
     Memory,
     System,
+    Settings,
 }
 
 /// <summary>How much room the window has; the Home side columns are hidden at Compact and widen at Wide.</summary>
@@ -139,6 +140,7 @@ public sealed class CommandCenterViewModel : Observable, IDisposable
                 Raise(nameof(IsSchedules));
                 Raise(nameof(IsMemory));
                 Raise(nameof(IsSystem));
+                Raise(nameof(IsSettings));
             }
         }
     }
@@ -158,6 +160,9 @@ public sealed class CommandCenterViewModel : Observable, IDisposable
     public bool IsMemory => Module == CommandModule.Memory;
 
     public bool IsSystem => Module == CommandModule.System;
+
+    /// <summary>Keys and accounts, backup and restore.</summary>
+    public bool IsSettings => Module == CommandModule.Settings;
 
     public LayoutMode Layout
     {

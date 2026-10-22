@@ -37,36 +37,6 @@
             </Setter>
         </Style>
 
-        <!-- The configuration button at the foot of the rail: it opens the same settings the top bar uses. -->
-        <Style x:Key="RailToggle" TargetType="ToggleButton">
-            <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Width" Value="64" />
-            <Setter Property="Height" Value="48" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Frame" CornerRadius="6" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Frame" Property="Background" Value="{StaticResource HoverBrush}" />
-                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Frame" Property="Background" Value="{StaticResource AccentWashBrush}" />
-                                <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="RailGlyph" TargetType="TextBlock">            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
             <Setter Property="FontSize" Value="19" />
             <Setter Property="HorizontalAlignment" Value="Center" />
@@ -86,13 +56,13 @@
         <DockPanel>
             <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,12">
                 <Rectangle Height="1" Fill="{StaticResource LineBrush}" Margin="10,0,10,12" />
-                <ToggleButton Style="{StaticResource RailToggle}" IsChecked="{Binding SettingsOpen, Mode=TwoWay}" ToolTip="Settings"
-                              AutomationProperties.Name="Settings">
+                <Button Style="{StaticResource RailItem}" CommandParameter="Settings" Tag="{Binding Center.IsSettings}" Margin="0"
+                        ToolTip="Settings: keys and accounts, backup and restore" AutomationProperties.Name="Settings">
                     <StackPanel>
                         <TextBlock Style="{StaticResource RailGlyph}" Text="&#xE713;" />
                         <TextBlock Style="{StaticResource RailLabel}" Text="CFG" />
                     </StackPanel>
-                </ToggleButton>
+                </Button>
             </StackPanel>
             <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                 <StackPanel Margin="0,12,0,0">

@@ -54,3 +54,6 @@ events.jsonl
 # Test run artifacts (hang dumps, trx)
 *.dmp
 *.trx
+
+# Published builds (scripts/publish.ps1)
+artifacts/

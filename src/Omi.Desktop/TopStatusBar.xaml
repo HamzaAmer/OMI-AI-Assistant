@@ -212,6 +212,8 @@
                             <ComboBoxItem Content="Arabic" Tag="ar" />
                             <ComboBoxItem Content="English" Tag="en" />
                         </ComboBox>
+                        <Button Content="Keys, accounts and backup…" Style="{StaticResource FlatButton}" Padding="12,5" Margin="0,12,0,0"
+                                HorizontalAlignment="Left" Command="{Binding Center.SelectCommand}" CommandParameter="Settings" Click="OnOpenSettings" />
                     </StackPanel>
                 </Border>
             </Popup>

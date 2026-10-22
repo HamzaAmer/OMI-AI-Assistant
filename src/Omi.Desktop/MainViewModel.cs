@@ -15,7 +15,7 @@ public sealed class MainViewModel : Observable
     private bool _settingsOpen;
     private bool _visualsPaused;
 
-    public MainViewModel(ShellCore core, ShellSettingsStore store, RemoteRuntime? runtime = null, string? runtimePath = null)
+    public MainViewModel(ShellCore core, ShellSettingsStore store, RemoteRuntime? runtime = null, string? runtimePath = null, string? dataDirectory = null)
     {
         Core = core;
         _store = store;
@@ -25,6 +25,9 @@ public sealed class MainViewModel : Observable
         Composer = new ComposerViewModel(core);
         Center = new CommandCenterViewModel(core);
         Actions = new DesktopActions(core);
+        Owner = new OwnerSettingsViewModel(
+            dataDirectory ?? Omi.Infrastructure.Runtime.LocalRuntime.DefaultDataDirectory(Environment.GetEnvironmentVariable),
+            runtime is null ? null : runtime.RestartRuntimeAsync);
         if (runtime is not null)
         {
             runtime.LinkChanged += _ => Raise(nameof(RuntimeSummary));
@@ -54,6 +57,9 @@ public sealed class MainViewModel : Observable
     public CommandCenterViewModel Center { get; }
 
     public DesktopActions Actions { get; }
+
+    /// <summary>The Settings page: keys and accounts, backup and restore.</summary>
+    public OwnerSettingsViewModel Owner { get; }
 
     /// <summary>True while the window is hidden or minimized: animated visuals stop and the clock stops ticking.</summary>
     public bool VisualsPaused

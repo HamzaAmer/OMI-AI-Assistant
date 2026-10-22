@@ -8,4 +8,13 @@ public partial class TopStatusBar : UserControl
     {
         InitializeComponent();
     }
+
+    // The quick settings close when the full Settings page opens.
+    private void OnOpenSettings(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel model)
+        {
+            model.SettingsOpen = false;
+        }
+    }
 }

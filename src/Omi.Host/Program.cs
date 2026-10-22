@@ -15,6 +15,7 @@ public static class Program
     {
         // Settings made under the previous product name keep working.
         LegacyMigration.ApplyEnvironment();
+        OwnerSettings.ApplyToEnvironment(LegacyMigration.ResolveDataDirectory(Environment.GetEnvironmentVariable));
 
         // Composition: the only place that knows which concrete adapters are used.
         IClock clock = new SystemClock();
