@@ -1,5 +1,17 @@
 # OMI
 
+## Install OMI on a new PC
+
+1. Install Git and the .NET 10 SDK once: `winget install Git.Git Microsoft.DotNet.SDK.10`
+2. Get the code: `git clone https://github.com/HamzaAmer/OMI-AI-Assistant.git C:\development\OMI-AI-Assistant`
+3. Install (no administrator rights; builds a stand-alone OMI, adds Start menu and desktop shortcuts, checks speech and browser):
+   `powershell -ExecutionPolicy Bypass -File C:\development\OMI-AI-Assistant\scripts\install.ps1`
+4. In OMI open **CFG** (Settings): **Restore a backup…** with your `.omibackup` file and its password, or enter your keys.
+
+On the old PC, before leaving it: CFG → **Copy keys from Windows**, then **Make a backup…**, and keep the file and the password.
+To remove OMI and your data and keys from a PC that is not yours:
+`powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1 -RemoveData -RemoveEnvironment`
+
 **Current milestone: OMI CONTROL EXPANSION v1 — browser, software, media, audio, display, network, downloads and a safe input fallback, all inside the always-on runtime, on top of Always-On Runtime, Personal Memory, the Desktop Shell and OMI COMPUTER CONTROL** (on top of OMI v0.1, which is alive end to end)
 
 **Status.** Working: dynamic installed-app discovery; open and status; window discovery and control (focus, minimize, maximize, restore); approval-gated graceful close and force terminate; UI Automation inspection and actions; safe text entry; scroll; bounded RangeValue sliders; dialog detection; concurrent commands with independent pending approvals and resource-aware scheduling, in Telegram and local chat; resilient model failover (Groq → Gemini → OpenRouter) that never replays a side effect. Safety: every side effect goes through Policy, a durable Audit Intent and the Capability Runtime; no arbitrary shell, no unrestricted keyboard or mouse injection, no UAC or security automation; restricted system and security surfaces stay protected. Limits: UI compatibility varies by application. System-level controls (master volume, brightness, power, connectivity, clipboard) are the separate Device/System Control v1 below. This is not full Windows or device control.
