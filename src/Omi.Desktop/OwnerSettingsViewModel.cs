@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
+using Omi.Infrastructure.Google;
 using Omi.Infrastructure.Runtime;
 using Omi.Shell;
 
@@ -60,19 +63,23 @@ public sealed class OwnerSettingsViewModel : Observable
     private readonly Func<Task<bool>>? _restartRuntime;
     private string _status = string.Empty;
     private string _backupStatus = string.Empty;
+    private string _googleStatus = string.Empty;
+    private bool _googleConnected;
     private bool _busy;
 
     public OwnerSettingsViewModel(string dataDirectory, Func<Task<bool>>? restartRuntime)
     {
         _dataDirectory = dataDirectory;
         _restartRuntime = restartRuntime;
-        foreach (var setting in OwnerSettings.Catalog)
+        foreach (var setting in OwnerSettings.Catalog.Where(s => !s.Hidden))
         {
             Rows.Add(new SettingRow(setting));
         }
 
         SaveCommand = new RelayCommand(_ => _ = SaveAsync(), _ => !Busy);
         CopyFromEnvironmentCommand = new RelayCommand(_ => _ = CopyFromEnvironmentAsync(), _ => !Busy);
+        ConnectGoogleCommand = new RelayCommand(_ => _ = ConnectGoogleAsync(), _ => !Busy);
+        DisconnectGoogleCommand = new RelayCommand(_ => _ = DisconnectGoogleAsync(), _ => !Busy && GoogleConnected);
         Refresh();
     }
 
@@ -81,6 +88,10 @@ public sealed class OwnerSettingsViewModel : Observable
     public RelayCommand SaveCommand { get; }
 
     public RelayCommand CopyFromEnvironmentCommand { get; }
+
+    public RelayCommand ConnectGoogleCommand { get; }
+
+    public RelayCommand DisconnectGoogleCommand { get; }
 
     /// <summary>Raised after a save, so the page can clear the password boxes it owns.</summary>
     public event Action? Saved;
@@ -99,6 +110,25 @@ public sealed class OwnerSettingsViewModel : Observable
         private set => Set(ref _backupStatus, value);
     }
 
+    /// <summary>Whether Google is connected, and as which account (never the grant itself).</summary>
+    public string GoogleStatus
+    {
+        get => _googleStatus;
+        private set => Set(ref _googleStatus, value);
+    }
+
+    public bool GoogleConnected
+    {
+        get => _googleConnected;
+        private set
+        {
+            if (Set(ref _googleConnected, value))
+            {
+                DisconnectGoogleCommand.Refresh();
+            }
+        }
+    }
+
     public bool Busy
     {
         get => _busy;
@@ -108,6 +138,8 @@ public sealed class OwnerSettingsViewModel : Observable
             {
                 SaveCommand.Refresh();
                 CopyFromEnvironmentCommand.Refresh();
+                ConnectGoogleCommand.Refresh();
+                DisconnectGoogleCommand.Refresh();
             }
         }
     }
@@ -128,6 +160,7 @@ public sealed class OwnerSettingsViewModel : Observable
         }
 
         Raise(nameof(EnvironmentOnlyCount));
+        RefreshGoogle(saved);
     }
 
     public async Task SaveAsync()
@@ -163,7 +196,7 @@ public sealed class OwnerSettingsViewModel : Observable
     {
         var values = new Dictionary<string, string>(OwnerSettings.Load(_dataDirectory));
         var copied = 0;
-        foreach (var setting in OwnerSettings.Catalog)
+        foreach (var setting in OwnerSettings.Catalog.Where(s => !s.Hidden))
         {
             if (!values.ContainsKey(setting.Name) && Environment.GetEnvironmentVariable(setting.Name) is { } value && OwnerSettings.IsValidValue(value))
             {
@@ -207,6 +240,128 @@ public sealed class OwnerSettingsViewModel : Observable
             Busy = false;
         }
     }
+
+    // ------------------------------------------------------------------ Google
+
+    private void RefreshGoogle(IReadOnlyDictionary<string, string> saved)
+    {
+        GoogleConnected = saved.ContainsKey(GoogleSettings.RefreshToken);
+        if (GoogleConnected)
+        {
+            var granted = saved.GetValueOrDefault(GoogleSettings.GrantedScopes)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? GoogleSettings.Scopes;
+            var allowed = new List<string>();
+            if (granted.Contains(GoogleSettings.CalendarScope))
+            {
+                allowed.Add("calendar");
+            }
+
+            if (granted.Contains(GoogleSettings.MailReadScope))
+            {
+                allowed.Add("reading mail");
+            }
+
+            if (granted.Contains(GoogleSettings.MailSendScope))
+            {
+                allowed.Add("sending mail (always with your approval)");
+            }
+
+            GoogleStatus = "Connected: " + saved.GetValueOrDefault(GoogleSettings.Account, "your Google account")
+                + (allowed.Count == 0 ? "." : ". Allowed: " + string.Join(", ", allowed) + ".");
+        }
+        else
+        {
+            GoogleStatus = GoogleCredentials.Load(_dataDirectory, Environment.GetEnvironmentVariable) is null
+                ? "Not connected. First save your Google client ID and secret above (steps below), then press Connect Google."
+                : "Not connected. Press Connect Google and agree in your browser.";
+        }
+    }
+
+    /// <summary>
+    /// Connects the owner's Google account: the consent page opens in the browser and comes back to OMI on this PC. The grant is saved
+    /// encrypted with the other settings; the runtime reads it on its next Google request, so nothing restarts.
+    /// </summary>
+    public async Task ConnectGoogleAsync()
+    {
+        if (GoogleCredentials.Load(_dataDirectory, Environment.GetEnvironmentVariable) is not { } credentials)
+        {
+            GoogleStatus = "Save your Google client ID and secret above first, then press Connect Google.";
+            return;
+        }
+
+        Busy = true;
+        GoogleStatus = "Waiting for Google in your browser (sign in and allow OMI; up to 5 minutes)…";
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            var connection = await GoogleConnect.ConnectAsync(
+                credentials.ClientId, credentials.ClientSecret, http, OpenBrowser, GoogleConnect.DefaultTimeout, CancellationToken.None);
+            var values = new Dictionary<string, string>(OwnerSettings.Load(_dataDirectory))
+            {
+                [GoogleSettings.RefreshToken] = connection.RefreshToken,
+                [GoogleSettings.GrantedScopes] = connection.Scopes,
+            };
+            if (connection.Account is { Length: > 0 } account)
+            {
+                values[GoogleSettings.Account] = account;
+            }
+            else
+            {
+                values.Remove(GoogleSettings.Account);
+            }
+
+            await Task.Run(() => OwnerSettings.Save(_dataDirectory, values));
+            Refresh();
+        }
+        catch (GoogleException failure)
+        {
+            GoogleStatus = failure.Message;
+        }
+        catch (Exception failure) when (failure is System.ComponentModel.Win32Exception or System.IO.IOException or UnauthorizedAccessException
+            or System.Security.Cryptography.CryptographicException or System.Net.Sockets.SocketException)
+        {
+            GoogleStatus = "Could not connect Google: " + failure.GetType().Name;
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    /// <summary>Forgets the Google grant here and asks Google to end it (if Google cannot be reached, it is still forgotten here).</summary>
+    public async Task DisconnectGoogleAsync()
+    {
+        Busy = true;
+        try
+        {
+            var values = new Dictionary<string, string>(OwnerSettings.Load(_dataDirectory));
+            var revoked = true;
+            if (values.TryGetValue(GoogleSettings.RefreshToken, out var grant))
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                revoked = await GoogleConnect.RevokeAsync(grant, http, CancellationToken.None);
+            }
+
+            values.Remove(GoogleSettings.RefreshToken);
+            values.Remove(GoogleSettings.Account);
+            values.Remove(GoogleSettings.GrantedScopes);
+            await Task.Run(() => OwnerSettings.Save(_dataDirectory, values));
+            Refresh();
+            GoogleStatus = revoked
+                ? "Disconnected. OMI no longer has access to your Google account."
+                : "Disconnected here. Google could not be reached to end the access: remove OMI under \"Third-party apps\" in your Google account.";
+        }
+        catch (Exception failure) when (failure is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            GoogleStatus = "Could not disconnect: " + failure.GetType().Name;
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    private static void OpenBrowser(Uri page) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
 
     // ------------------------------------------------------------------ backup
 

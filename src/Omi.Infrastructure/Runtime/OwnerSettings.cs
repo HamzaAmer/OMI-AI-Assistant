@@ -4,8 +4,12 @@ using System.Text.Json;
 
 namespace Omi.Infrastructure.Runtime;
 
-/// <summary>One owner setting OMI understands: the name it is read by, how the Settings page shows it, and whether it is a secret.</summary>
-public sealed record OwnerSetting(string Name, string Label, string Group, bool Secret);
+/// <summary>
+/// One owner setting OMI understands: the name it is read by, how the Settings page shows it, and whether it is a secret. A
+/// <paramref name="Hidden"/> setting is written by OMI itself (the Google grant after "Connect"), never typed: the page does not list it,
+/// but it is kept, encrypted and backed up like the others.
+/// </summary>
+public sealed record OwnerSetting(string Name, string Label, string Group, bool Secret, bool Hidden = false);
 
 /// <summary>
 /// The owner's keys, tokens and account settings, entered on the Settings page instead of as Windows environment variables. They are
@@ -34,6 +38,11 @@ public static class OwnerSettings
         new("OMI_TELEGRAM_ALLOWED_USER_ID", "Your Telegram user id", "Telegram", Secret: false),
         new("ELEVENLABS_API_KEY", "ElevenLabs API key (speech in and out)", "Voice", Secret: true),
         new("OMI_VOICE_API_KEY", "Voice API key (OpenAI-compatible service)", "Voice", Secret: true),
+        new("OMI_GOOGLE_CLIENT_ID", "Google OAuth client ID (Desktop app)", "Google", Secret: false),
+        new("OMI_GOOGLE_CLIENT_SECRET", "Google OAuth client secret", "Google", Secret: true),
+        new("OMI_GOOGLE_REFRESH_TOKEN", "Google access grant", "Google", Secret: true, Hidden: true),
+        new("OMI_GOOGLE_ACCOUNT", "Connected Google account", "Google", Secret: false, Hidden: true),
+        new("OMI_GOOGLE_SCOPES", "Google permissions granted", "Google", Secret: false, Hidden: true),
     ];
 
     public static bool IsKnown(string name) => Catalog.Any(s => s.Name == name);
@@ -85,11 +94,14 @@ public static class OwnerSettings
         }
     }
 
-    /// <summary>Puts every saved setting into this process's environment (a saved value wins). Returns how many were applied.</summary>
+    /// <summary>
+    /// Puts every saved setting into this process's environment (a saved value wins). Returns how many were applied. Hidden settings
+    /// (the Google grant) are not: they are read from the file where they are needed, so no child process inherits them.
+    /// </summary>
     public static int ApplyToEnvironment(string dataDirectory)
     {
         var applied = 0;
-        foreach (var (name, value) in Load(dataDirectory))
+        foreach (var (name, value) in Load(dataDirectory).Where(p => !Catalog.Any(s => s.Name == p.Key && s.Hidden)))
         {
             Environment.SetEnvironmentVariable(name, value);
             applied++;

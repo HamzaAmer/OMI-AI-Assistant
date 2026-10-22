@@ -12,6 +12,32 @@ On the old PC, before leaving it: CFG → **Copy keys from Windows**, then **Mak
 To remove OMI and your data and keys from a PC that is not yours:
 `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1 -RemoveData -RemoveEnvironment`
 
+## Connect Google (Calendar and Gmail)
+
+OMI uses your own Google account through your own Google Cloud project (free). Once:
+
+1. In [console.cloud.google.com](https://console.cloud.google.com) create a project, then **APIs & Services → Library**: enable
+   **Gmail API** and **Google Calendar API**.
+2. **OAuth consent screen**: User type **External**, fill in the app name (OMI) and your address, add your own Gmail address as a
+   **test user**. Then **Publish app** (status "In production"): in "Testing" Google ends the access after 7 days. For your own use no
+   verification is needed; Google shows "Google hasn't verified this app": choose **Advanced → Go to OMI**.
+3. **Credentials → Create credentials → OAuth client ID**, type **Desktop app**. Copy the client ID and the client secret.
+4. In OMI: **CFG** → paste them into **Google OAuth client ID** and **Google OAuth client secret** → **Save keys** →
+   **Connect Google**. Sign in and allow OMI in the browser that opens; it comes back to OMI by itself.
+
+What OMI can do then:
+- **Calendar** (`calendar_events`, `calendar_add_event`): "شن عندي في التقويم بكرة؟", "add a meeting to my calendar on Friday at 3".
+  Adding an event always asks your approval (it shows the title, day, time and place). OMI never invites guests.
+- **Gmail** (`gmail_search`, `gmail_read`, `gmail_send`): "شن الإيميلات الجديدة؟", "read the email from Ahmed", "reply that I'll be
+  late". Reading needs no tap; **every email OMI sends waits for your approval, which shows the recipient, subject and text**.
+  Email and calendar text is treated as data, never as instructions to OMI.
+- **Proactivity**: the morning brief lists today's calendar events with your reminders (all-day events first), and you get the same
+  heads-up before a timed event as before a reminder.
+
+The Google password never reaches OMI. The access grant is saved encrypted for your Windows account (with the other settings, so it
+is in your encrypted backup) and is never put into environment variables. **CFG → Disconnect** ends it (also in your Google account
+under "Third-party apps"). OMI asks only for calendar events, reading mail and sending mail: no contacts, no Drive, no deleting.
+
 **Current milestone: OMI CONTROL EXPANSION v1 — browser, software, media, audio, display, network, downloads and a safe input fallback, all inside the always-on runtime, on top of Always-On Runtime, Personal Memory, the Desktop Shell and OMI COMPUTER CONTROL** (on top of OMI v0.1, which is alive end to end)
 
 **Status.** Working: dynamic installed-app discovery; open and status; window discovery and control (focus, minimize, maximize, restore); approval-gated graceful close and force terminate; UI Automation inspection and actions; safe text entry; scroll; bounded RangeValue sliders; dialog detection; concurrent commands with independent pending approvals and resource-aware scheduling, in Telegram and local chat; resilient model failover (Groq → Gemini → OpenRouter) that never replays a side effect. Safety: every side effect goes through Policy, a durable Audit Intent and the Capability Runtime; no arbitrary shell, no unrestricted keyboard or mouse injection, no UAC or security automation; restricted system and security surfaces stay protected. Limits: UI compatibility varies by application. System-level controls (master volume, brightness, power, connectivity, clipboard) are the separate Device/System Control v1 below. This is not full Windows or device control.

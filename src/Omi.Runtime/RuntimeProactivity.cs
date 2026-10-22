@@ -51,23 +51,35 @@ public sealed class ProactiveService : IDisposable
 {
     public static readonly TimeSpan TickInterval = TimeSpan.FromMinutes(1);
 
+    /// <summary>How long a calendar read is reused: the calendar is read every few minutes, not on every tick.</summary>
+    public static readonly TimeSpan CalendarRefresh = TimeSpan.FromMinutes(5);
+
+    // One read covers the rest of today (the brief) and the longest heads-up lead, whatever the owner's time zone.
+    private static readonly TimeSpan CalendarWindow = TimeSpan.FromHours(27);
+
     private readonly Proactivity _proactivity;
     private readonly PersonalAgent? _agent;
     private readonly IReadOnlyList<INoticeChannel> _channels;
     private readonly TimeProvider _time;
     private readonly Action<string> _log;
+    private readonly ICalendarFeed? _calendar;
     private readonly SemaphoreSlim _tickGate = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private Task _loop = Task.CompletedTask;
     private int _started;
+    private IReadOnlyList<CalendarEvent> _events = [];
+    private DateTimeOffset? _eventsReadAt;
 
-    public ProactiveService(Proactivity proactivity, PersonalAgent? agent, IReadOnlyList<INoticeChannel> channels, TimeProvider? time = null, Action<string>? log = null)
+    public ProactiveService(
+        Proactivity proactivity, PersonalAgent? agent, IReadOnlyList<INoticeChannel> channels, TimeProvider? time = null, Action<string>? log = null,
+        ICalendarFeed? calendar = null)
     {
         _proactivity = proactivity;
         _agent = agent;
         _channels = channels;
         _time = time ?? TimeProvider.System;
         _log = log ?? (_ => { });
+        _calendar = calendar;
     }
 
     public Proactivity Proactivity => _proactivity;
@@ -103,13 +115,14 @@ public sealed class ProactiveService : IDisposable
         {
             var now = _time.GetUtcNow();
             var arabic = _proactivity.Settings.Arabic;
+            var events = await CalendarAsync(now, cancellationToken);
             var sent = 0;
-            foreach (var item in _proactivity.HeadsUpsDue(now))
+            foreach (var item in _proactivity.HeadsUpsDue(now, events))
             {
                 if (await SendAsync(_proactivity.ComposeHeadsUp(item, arabic), cancellationToken))
                 {
                     _proactivity.MarkHeadsUp(item.Key);
-                    _log($"proactive: heads-up for #{item.Ref}");
+                    _log(item.Ref > 0 ? $"proactive: heads-up for #{item.Ref}" : "proactive: heads-up for a calendar event");
                     sent++;
                 }
             }
@@ -117,7 +130,7 @@ public sealed class ProactiveService : IDisposable
             if (_proactivity.BriefDue(now) is { } day)
             {
                 var context = _agent?.DailyContext() is { } reply ? (arabic ? reply.Arabic : reply.English) : null;
-                if (_proactivity.ComposeBrief(now, arabic, context) is not { } brief)
+                if (_proactivity.ComposeBrief(now, arabic, context, events) is not { } brief)
                 {
                     // Nothing to say today: the day is done, not retried every minute.
                     _proactivity.MarkBrief(day);
@@ -137,6 +150,36 @@ public sealed class ProactiveService : IDisposable
         {
             _tickGate.Release();
         }
+    }
+
+    /// <summary>
+    /// The owner's calendar for the next hours, read at most every <see cref="CalendarRefresh"/>. A calendar that cannot be read keeps the
+    /// last good read (or none), so a network problem never stops the reminders' brief and heads-ups.
+    /// </summary>
+    private async Task<IReadOnlyList<CalendarEvent>> CalendarAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (_calendar is null)
+        {
+            return [];
+        }
+
+        if (_eventsReadAt is { } readAt && now - readAt < CalendarRefresh && now >= readAt)
+        {
+            return _events;
+        }
+
+        try
+        {
+            _events = await _calendar.EventsAsync(now, now + CalendarWindow, cancellationToken);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Only the type: a message from the HTTP stack could carry an address.
+            _log("proactive: calendar unavailable (" + failure.GetType().Name + ")");
+        }
+
+        _eventsReadAt = now;
+        return _events;
     }
 
     private async Task<bool> SendAsync(string text, CancellationToken cancellationToken)

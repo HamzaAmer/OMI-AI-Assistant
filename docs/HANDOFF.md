@@ -6,7 +6,7 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
 
 - Repo: `C:\development\OMI-AI-Assistant` = GitHub `HamzaAmer/OMI-AI-Assistant` (private). Default branch `main`.
   Work branches so far: `omi/command-center-voice-rename`, `omi/settings-backup-installer`, `omi/proactive-brief-headsup`,
-  `omi/flaky-tests-ci` (all merged into `main`).
+  `omi/flaky-tests-ci`, `omi/google-calendar-gmail` (all merged into `main`).
 - CI: GitHub Actions `.github/workflows/ci.yml` on every push and pull request to `main` (see Done 8).
 - The GitHub repo `HamzaAmer/jarvis` is NOT this project (a gold-trading Pine Script indicator). Leave it alone.
 - The old local folder `C:\development\Jarvis` is an obsolete copy (only build output differs); the owner deletes it.
@@ -57,6 +57,26 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
    - CI (`.github/workflows/ci.yml`): `windows-latest`, .NET SDK 10.0.x, `dotnet build Omi.sln -c Release -warnaserror`, then each
      test project one at a time, TRX results uploaded. No secrets. The only live tests (`[LiveFact]`, `ControlLiveTests.cs`) skip
      unless `OMI_LIVE=1`, which CI never sets.
+9. Google Calendar and Gmail (branch `omi/google-calendar-gmail`). Owner setup steps: README "Connect Google".
+   - The owner's own Google Cloud project and "Desktop app" OAuth client (`OMI_GOOGLE_CLIENT_ID` / `_SECRET` on the Settings page).
+     CFG → Connect Google runs the browser consent with PKCE and a one-time 127.0.0.1 listener (`Omi.Infrastructure/Google/GoogleConnect.cs`).
+     The grant (`OMI_GOOGLE_REFRESH_TOKEN`, plus `_ACCOUNT` and `_SCOPES`) is a *hidden* owner setting: encrypted, in the backup,
+     never listed on the page and never put into the environment. The runtime reads it fresh on every use (`GoogleCredentials.Load`),
+     so connect/disconnect needs no restart. Scopes: `calendar.events`, `gmail.readonly`, `gmail.send` only.
+   - Tools (`GoogleTools.cs`, families `calendar` and `email` in `ToolFamilies`): `calendar_events`, `gmail_search`, `gmail_read`
+     run without a tap; `calendar_add_event` and `gmail_send` are approval-class (the card shows title/day/time/place, or
+     from/to/subject/text). Prechecks refuse bad input and "not connected" before any approval. Email/calendar text is cleaned,
+     bounded and marked as data. Tool string arguments gained `MultiLine` (only the email body may contain line breaks).
+   - Proactivity: `ICalendarFeed` (`Omi.Scheduling/CalendarFeed.cs`); the brief merges today's events with the reminders (all-day
+     first), timed events get the heads-up (key `cal:<id>@<time>`, so a moved event is announced again). `ProactiveService` reads the
+     calendar at most every 5 minutes; a calendar failure is logged by type and the reminders still work.
+   - The old local "unsupported" answer for "send an email…" was narrowed to WhatsApp/SMS; email now reaches the model.
+   - Not verified against the real Google: nobody has a Google Cloud client for OMI yet (the owner must create it). All Google
+     behaviour is tested against a scripted fake (`tests/Omi.Infrastructure.Tests/GoogleTests.cs`); the WPF Settings panel was built,
+     not clicked.
+   - Not done: only the primary calendar; no attachments; no deleting/archiving mail or editing/removing events; "شن مواعيدي" / "show my
+     reminders" is still the local reminder list (`LocalScheduleIntents`) and does not include calendar events (ask "التقويم" instead); no Telegram/voice "connect Google" command
+     (Settings page only).
 
 ## Agreed priorities (owner said: do them in this order)
 
@@ -64,9 +84,9 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
 2. ~~Settings screen for keys + backup + installer~~ (done; `install.ps1` was syntax-checked, not run on this borrowed PC).
 3. ~~Simple proactivity — morning brief and heads-up before appointments~~ (done; see Done 7). Still open: the owner's real use of it.
    ~~Fix the flaky tests and add CI~~ (done; see Done 8).
-4. **Next: calendar and email = Google** (owner decided: Gmail + Google Calendar; not Microsoft). Calendar events should feed
-   `Proactivity.Today` and `HeadsUpsDue` the same way reminders do.
-5. Direct web search / live information (weather, news, prices).
+4. ~~Calendar and email = Google (Gmail + Google Calendar; not Microsoft)~~ (done; see Done 9). Still open: the owner creates the
+   Google Cloud client, connects, and uses it for real.
+5. **Next: direct web search / live information** (weather, news, prices).
 6. Local model provider — **postponed until the owner's new PC**: Ollama as the last fallback in the provider chain, localhost only,
    model from `OMI_OLLAMA_MODEL`, through the existing `OpenAiCompatibleLlmClient`.
 7. Automatic periodic encrypted backup (the `.omibackup` format that exists today, on a schedule).

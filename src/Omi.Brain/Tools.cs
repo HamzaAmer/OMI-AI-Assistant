@@ -28,8 +28,11 @@ public enum ToolParameterKind
     Integer,
 }
 
-/// <summary>One declared argument. Everything else the model sends is rejected.</summary>
-public sealed record ToolParameter(string Name, string Description, ToolParameterKind Kind, bool Required, int MaxLength = 64, int Min = 0, int Max = int.MaxValue);
+/// <summary>
+/// One declared argument. Everything else the model sends is rejected. A string never carries control characters, except that a
+/// <paramref name="MultiLine"/> text (an email body) may contain line breaks and tabs.
+/// </summary>
+public sealed record ToolParameter(string Name, string Description, ToolParameterKind Kind, bool Required, int MaxLength = 64, int Min = 0, int Max = int.MaxValue, bool MultiLine = false);
 
 public sealed record ToolResult(bool Success, string Content)
 {
@@ -240,7 +243,7 @@ public sealed class ToolRegistry
                             return new ToolValidation.Invalid($"Argument '{parameter.Name}' is longer than {parameter.MaxLength} characters.");
                         }
 
-                        if (text.Any(char.IsControl))
+                        if (text.Any(c => char.IsControl(c) && !(parameter.MultiLine && c is '\n' or '\r' or '\t')))
                         {
                             return new ToolValidation.Invalid($"Argument '{parameter.Name}' contains control characters.");
                         }

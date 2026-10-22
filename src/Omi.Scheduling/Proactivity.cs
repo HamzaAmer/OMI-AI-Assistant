@@ -33,8 +33,9 @@ public sealed record HeadsUp(string Key, int Ref, string Title, DateTimeOffset A
 
 /// <summary>
 /// Decides when OMI speaks first: the once-a-day morning brief and a heads-up before an appointment. Settings and what was already said
-/// are kept in the schedule store, so a restart never repeats a brief or a heads-up. Only reminders count as appointments: a scheduled
-/// command is never announced, and a daily or interval reminder is a habit, not an appointment, so it gets no heads-up.
+/// are kept in the schedule store, so a restart never repeats a brief or a heads-up. Appointments are reminders and, when the owner
+/// connected one, the timed events of their own calendar: a scheduled command is never announced, and a daily or interval reminder is a
+/// habit, not an appointment, so it gets no heads-up.
 /// </summary>
 public sealed class Proactivity(SchedulerService scheduler)
 {
@@ -120,29 +121,66 @@ public sealed class Proactivity(SchedulerService scheduler)
     }
 
     /// <summary>
-    /// The brief text, or null when there is nothing to say (no appointment today and no working context): OMI does not message the
-    /// owner just to say that. <paramref name="context"/> is the personal agent's lines (focus, goals, follow-ups), already worded.
+    /// The owner's calendar events still ahead today (local day): all-day events of today first, then timed events from now to midnight,
+    /// soonest first.
     /// </summary>
-    public string? ComposeBrief(DateTimeOffset nowUtc, bool arabic, string? context)
+    public IReadOnlyList<CalendarEvent> TodayEvents(DateTimeOffset nowUtc, IReadOnlyList<CalendarEvent>? events)
     {
-        var today = Today(nowUtc);
-        if (today.Count == 0 && string.IsNullOrWhiteSpace(context))
+        if (events is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        var zone = scheduler.Zone;
+        var local = TimeZoneInfo.ConvertTime(nowUtc, zone);
+        var today = DateOnly.FromDateTime(local.DateTime);
+        var tomorrow = local.Date.AddDays(1);
+        var midnight = new DateTimeOffset(tomorrow, zone.GetUtcOffset(tomorrow));
+        return [.. events
+            .Where(e => e.AllDay
+                ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(e.StartUtc, zone).DateTime) == today
+                : e.StartUtc >= nowUtc && e.StartUtc < midnight)
+            .OrderBy(e => e.AllDay ? 0 : 1).ThenBy(e => e.StartUtc)];
+    }
+
+    /// <summary>
+    /// The brief text, or null when there is nothing to say (no appointment today and no working context): OMI does not message the
+    /// owner just to say that. <paramref name="context"/> is the personal agent's lines (focus, goals, follow-ups), already worded;
+    /// <paramref name="events"/> is the owner's calendar (null or empty when it is not connected), listed with the reminders.
+    /// </summary>
+    public string? ComposeBrief(DateTimeOffset nowUtc, bool arabic, string? context, IReadOnlyList<CalendarEvent>? events = null)
+    {
+        var lines = new List<(int Order, DateTimeOffset At, string Line)>();
+        foreach (var task in Today(nowUtc))
+        {
+            var command = task.Action == ScheduleAction.Command ? (arabic ? " (أمر مجدول)" : " (scheduled command)") : string.Empty;
+            lines.Add((1, task.NextOccurrenceUtc!.Value, $"- {LocalClock(task.NextOccurrenceUtc!.Value)} {task.Title}{command}"));
+        }
+
+        foreach (var item in TodayEvents(nowUtc, events))
+        {
+            lines.Add(item.AllDay
+                ? (0, item.StartUtc, $"- {(arabic ? "طول اليوم" : "All day")}: {EventTitle(item)}")
+                : (1, item.StartUtc, $"- {LocalClock(item.StartUtc)} {EventTitle(item)}"));
+        }
+
+        if (lines.Count == 0 && string.IsNullOrWhiteSpace(context))
         {
             return null;
         }
 
         var text = new StringBuilder(arabic ? "☀️ صباح الخير. ملخص اليوم:" : "☀️ Good morning. Your day:");
-        if (today.Count == 0)
+        if (lines.Count == 0)
         {
             text.Append('\n').Append(arabic ? "ما عندك مواعيد اليوم." : "No appointments today.");
         }
         else
         {
-            text.Append('\n').Append(arabic ? $"مواعيد اليوم ({today.Count}):" : $"Today ({today.Count}):");
-            foreach (var task in today)
+            var shown = lines.OrderBy(l => l.Order).ThenBy(l => l.At).Take(MaxTodayItems).ToList();
+            text.Append('\n').Append(arabic ? $"مواعيد اليوم ({shown.Count}):" : $"Today ({shown.Count}):");
+            foreach (var (_, _, line) in shown)
             {
-                var command = task.Action == ScheduleAction.Command ? (arabic ? " (أمر مجدول)" : " (scheduled command)") : string.Empty;
-                text.Append('\n').Append($"- {LocalClock(task.NextOccurrenceUtc!.Value)} {task.Title}{command}");
+                text.Append('\n').Append(line);
             }
         }
 
@@ -158,9 +196,10 @@ public sealed class Proactivity(SchedulerService scheduler)
 
     /// <summary>
     /// Appointments closer than the lead time that have not been announced. A reminder the owner created or changed after its window
-    /// opened gets none (they just looked at it), and one whose time has passed gets none (the reminder itself says it).
+    /// opened gets none (they just looked at it), and one whose time has passed gets none (the reminder itself says it). A timed event
+    /// of the owner's calendar (<paramref name="events"/>) counts as an appointment too; an all-day event gets no heads-up.
     /// </summary>
-    public IReadOnlyList<HeadsUp> HeadsUpsDue(DateTimeOffset nowUtc)
+    public IReadOnlyList<HeadsUp> HeadsUpsDue(DateTimeOffset nowUtc, IReadOnlyList<CalendarEvent>? events = null)
     {
         var settings = Settings;
         if (!settings.HeadsUpOn)
@@ -188,6 +227,22 @@ public sealed class Proactivity(SchedulerService scheduler)
             if (!sent.Contains(key))
             {
                 due.Add(new HeadsUp(key, task.Ref, task.Title, at, (int)Math.Ceiling(left.TotalMinutes)));
+            }
+        }
+
+        foreach (var item in events ?? [])
+        {
+            var left = item.StartUtc - nowUtc;
+            if (item.AllDay || left <= TimeSpan.Zero || left > settings.HeadsUpLead)
+            {
+                continue;
+            }
+
+            // The start time is part of the key: an event moved to a new time is announced again for its new time.
+            var key = "cal:" + item.Id + "@" + item.StartUtc.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
+            if (!sent.Contains(key))
+            {
+                due.Add(new HeadsUp(key, 0, EventTitle(item), item.StartUtc, (int)Math.Ceiling(left.TotalMinutes)));
             }
         }
 
@@ -246,6 +301,14 @@ public sealed class Proactivity(SchedulerService scheduler)
         {
             return [];
         }
+    }
+
+    // A calendar title is someone else's text (an invitation): one short line, no control characters.
+    private static string EventTitle(CalendarEvent item)
+    {
+        var title = new string([.. item.Title.Select(c => char.IsControl(c) ? ' ' : c)]).Trim();
+        title = title.Length == 0 ? "(no title)" : title;
+        return title.Length > 120 ? title[..120] + "…" : title;
     }
 
     private string LocalClock(DateTimeOffset utc) =>

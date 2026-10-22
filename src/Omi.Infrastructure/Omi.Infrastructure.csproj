@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The Google connect and message-format helpers are tested directly. -->
+    <InternalsVisibleTo Include="Omi.Infrastructure.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Omi.Application\Omi.Application.csproj" />
     <ProjectReference Include="..\Omi.Core\Omi.Core.csproj" />
     <ProjectReference Include="..\Omi.Brain\Omi.Brain.csproj" />

@@ -2,6 +2,7 @@ using Omi.Brain;
 using Omi.Infrastructure.Apps;
 using Omi.Infrastructure.Capabilities;
 using Omi.Infrastructure.Computer;
+using Omi.Infrastructure.Google;
 using Omi.Infrastructure.Llm;
 using Omi.Infrastructure.Memory;
 using Omi.Infrastructure.Runtime;
@@ -143,9 +144,19 @@ public static class RuntimeComposition
         var agent = new PersonalAgent(new SqliteAgentStore(new SqliteDatabase(runtime.DatabasePath)), TimeProvider.System, agentEnvironment);
         registry.Register(ScheduleTools.CreateAll(schedules, new FocusScheduleLinker(agent)));
         registry.Register(AgentTools.CreateAll(agent));
-        // Proactivity: the owner's limits for the morning brief and heads-ups, changed only by the owner's own explicit commands.
+        var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+
+        // Google (Calendar and Gmail): the owner's own account, connected on the Settings page. The grant is read fresh from the encrypted
+        // owner settings on every use, so connecting or disconnecting needs no restart; until then the tools say how to connect. Reading is
+        // tap-free; adding an event and sending an email each wait for the owner's approval.
+        var google = new GoogleApi(new GoogleAccount(() => GoogleCredentials.Load(dataDirectory, env), http), http, () => schedules.Zone);
+        registry.Register(GoogleTools.CreateAll(google, () => schedules.Zone));
+        var calendar = new GoogleTools.CalendarFeed(google);
+
+        // Proactivity: the owner's limits for the morning brief and heads-ups, changed only by the owner's own explicit commands. The brief
+        // and the heads-ups include the Google Calendar's events once it is connected.
         var proactivity = new Proactivity(schedules);
-        registry.Register(ProactiveTools.CreateAll(proactivity, agent));
+        registry.Register(ProactiveTools.CreateAll(proactivity, agent, calendar));
 
         // Agent tasks (multi-step work): started and steered by the deterministic router through this hidden tool. The runtime itself needs
         // the Brain, so the tool reaches it lazily.
@@ -154,7 +165,6 @@ public static class RuntimeComposition
 
         var holder = new RuntimeBuildHolder();
         ILlmClient llm = new UnavailableLlm();
-        var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         // The real host also reads the user and machine environment of Windows, so a key set after the launcher started is still found.
         var llmEnvironment = layerVoiceEnvironment ? Omi.Infrastructure.Voice.VoiceEnvironment.Layered(env) : env;
         if (LlmSettings.TryLoadChain(llmEnvironment, out var chain, out var chainProblem))
@@ -236,7 +246,7 @@ public static class RuntimeComposition
             noticeChannels.Add(new TelegramNoticeChannel(api, owner));
         }
 
-        var proactive = new ProactiveService(proactivity, agent, noticeChannels, TimeProvider.System, log);
+        var proactive = new ProactiveService(proactivity, agent, noticeChannels, TimeProvider.System, log, calendar);
 
         var parts = new RuntimeParts
         {

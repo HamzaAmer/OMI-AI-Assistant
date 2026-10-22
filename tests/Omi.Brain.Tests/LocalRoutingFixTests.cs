@@ -193,11 +193,20 @@ public class LocalRoutingFixTests
 
     [Theory]
     [InlineData("ابعت رسالة واتساب لأحمد")]
-    [InlineData("send an email to Ahmed")]
+    [InlineData("send an sms to Ahmed")]
     public void A_clearly_unsupported_operation_gets_a_local_answer_instead_of_a_model_call(string utterance)
     {
         var intent = new LocalIntentRouter().TryRoute(utterance);
 
         Assert.NotNull(intent?.DirectAnswer);
+    }
+
+    [Theory]
+    [InlineData("send an email to Ahmed")]
+    [InlineData("ارسل ايميل لأحمد")]
+    [InlineData("ابعتلي ايميل لمدير المشروع")]
+    public void Email_is_supported_now_so_it_is_not_answered_locally_as_unsupported(string utterance)
+    {
+        Assert.Null(new LocalIntentRouter().TryRoute(utterance)?.DirectAnswer);
     }
 }

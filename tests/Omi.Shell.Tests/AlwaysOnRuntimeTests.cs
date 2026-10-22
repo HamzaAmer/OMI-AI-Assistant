@@ -156,6 +156,9 @@ internal sealed class RuntimeFixture : IAsyncDisposable
     /// <summary>The morning brief and heads-up loop of this runtime when it was started with scheduling (ticked by hand in tests).</summary>
     public ProactiveService? Proactive { get; set; }
 
+    /// <summary>The owner's calendar for the brief and heads-ups when a test gives one (a fake: nothing reaches Google).</summary>
+    public ICalendarFeed? Calendar { get; set; }
+
     /// <summary>The agent runtime of this runtime when a test gives one (the hidden agent_task tool is registered for it).</summary>
     public Omi.Agents.AgentRuntime? Tasks { get; set; }
 
@@ -241,9 +244,9 @@ internal sealed class RuntimeFixture : IAsyncDisposable
                 null,
                 new JournalExecutionFacts(new ExecutionJournal(database)));
             var proactivity = new Proactivity(Scheduler);
-            Registry.Register(ProactiveTools.CreateAll(proactivity, Agent));
+            Registry.Register(ProactiveTools.CreateAll(proactivity, Agent, Calendar));
             desktopNotices = new RuntimeNoticeChannel();
-            Proactive = new ProactiveService(proactivity, Agent, [desktopNotices, new TelegramNoticeChannel(Api, Owner)], scheduleTime);
+            Proactive = new ProactiveService(proactivity, Agent, [desktopNotices, new TelegramNoticeChannel(Api, Owner)], scheduleTime, calendar: Calendar);
         }
 
         var parts = new RuntimeParts

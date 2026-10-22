@@ -63,6 +63,23 @@
 
             <Border Style="{StaticResource Panel}">
                 <StackPanel>
+                    <TextBlock Text="GOOGLE: CALENDAR AND GMAIL" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="OMI reads your Google Calendar (the morning brief and heads-ups include its events) and your Gmail, and can add an event or send an email; adding and sending always wait for your approval. Your Google password never reaches OMI: you sign in and agree in your own browser." />
+                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,12"
+                               Text="Once: in console.cloud.google.com create a project, enable the Gmail API and the Google Calendar API, set up the OAuth consent screen (External, add your own address as a test user, then Publish app so access does not expire after 7 days), and create an OAuth client ID of type Desktop app. Put its client ID and secret in the Google fields above, press Save keys, then Connect Google." />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Connect Google" Style="{StaticResource AccentButton}" Padding="16,6" Command="{Binding ConnectGoogleCommand}" />
+                        <Button Content="Disconnect" Style="{StaticResource FlatButton}" Padding="16,6" Margin="10,0,0,0" Command="{Binding DisconnectGoogleCommand}"
+                                ToolTip="Forget the Google access here and ask Google to end it" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding GoogleStatus}" Margin="0,10,0,0" TextWrapping="Wrap"
+                               Visibility="{Binding GoogleStatus, Converter={StaticResource PresentToVisibility}}" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Panel}">
+                <StackPanel>
                     <TextBlock Text="BACKUP AND MOVE TO ANOTHER PC" Style="{StaticResource SectionTitle}" />
                     <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,12"
                                Text="One file with your memory, personal agent, schedules, history, voice settings and saved keys, encrypted with the password you choose. Keep the password: without it the file cannot be opened. Browser sign-ins stay on this PC." />

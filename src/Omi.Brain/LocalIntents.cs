@@ -173,8 +173,9 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
                 DirectSucceeds = true,
             });
 
-        // ---- clearly unsupported local operations: a plain local answer instead of sending nonsense to a model (nothing is executed)
-        Add(@"(?:(?:ابعت|ابعتلي|ارسل|ارسلي)(?: لي)? .*(?:واتساب|واتس اب|whatsapp|ايميل|email|sms|رساله نصيه)(?: .*)?|send (?:an? )?(?:whatsapp|email|e-mail|sms|text message)(?: .*)?)",
+        // ---- clearly unsupported local operations: a plain local answer instead of sending nonsense to a model (nothing is executed).
+        // Email is not here: it goes to the model, which sends it through Gmail with the owner's approval.
+        Add(@"(?:(?:ابعت|ابعتلي|ارسل|ارسلي)(?: لي)? .*(?:واتساب|واتس اب|whatsapp|sms|رساله نصيه)(?: .*)?|send (?:an? )?(?:whatsapp|sms|text message)(?: .*)?)",
             (_, ar) => new LocalIntent("unsupported.messaging", "get_system_controls", "{}", _ => string.Empty)
             {
                 DirectAnswer = ar ? "الأمر هذا مش مدعوم محلياً حالياً." : "That isn't supported locally yet.",

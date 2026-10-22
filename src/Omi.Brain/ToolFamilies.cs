@@ -103,6 +103,18 @@ public static class ToolFamilies
         new("memory", "save, search and forget what the owner asked OMI to remember",
             ["memory_save", "memory_forget", "memory_search", "memory_list", "memory_export"],
             ["=تذكر", "=انسى", "ذاكرتي", "ماذا+تعرف|تتذكر", "remember", "forget+about|that", "what+you+remember|know+about+me"]),
+        new("calendar", "the owner's Google Calendar: list events of a day, add an event",
+            ["calendar_events", "calendar_add_event"],
+            [
+                "تقويم", "تقويمي", "كالندر", "كاليندر", "اجتماع", "اجتماعات", "جدولي", "موعد+جوجل|التقويم|تقويمي",
+                "calendar", "agenda", "meeting", "meetings", "event", "events", "google+calendar",
+            ]),
+        new("email", "the owner's Gmail: search and read emails, send an email or a reply",
+            ["gmail_search", "gmail_read", "gmail_send"],
+            [
+                "ايميل", "ايميلات", "ايميلي", "بريد", "بريدي", "جيميل", "وارد", "inbox",
+                "email", "emails", "mail", "mails", "gmail", "unread", "reply+email|mail",
+            ]),
     ];
 
     private static readonly string[] Explanatory =

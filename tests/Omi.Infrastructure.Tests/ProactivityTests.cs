@@ -188,4 +188,100 @@ public sealed class ProactivityTests : IDisposable
         proactivity.Update(s => s with { HeadsUpOn = false });
         Assert.Empty(proactivity.HeadsUpsDue(_time.GetUtcNow()));
     }
+
+    // ------------------------------------------------------------------ the owner's calendar (Google Calendar events)
+
+    private static CalendarEvent Event(string id, string title, DateTimeOffset start, bool allDay = false) => new(id, title, start, allDay);
+
+    [Fact]
+    public void The_brief_lists_calendar_events_with_the_reminders_all_day_first_then_by_time()
+    {
+        using var scheduler = NewScheduler();
+        var proactivity = new Proactivity(scheduler);
+        _time.Set(At(16, 8, 0));
+        scheduler.Create(Reminder(In(120), "اشرب ماء"));
+        IReadOnlyList<CalendarEvent> events =
+        [
+            Event("b", "اجتماع الفريق", At(16, 9, 30)),
+            Event("a", "عطلة", At(16, 0, 0), allDay: true),
+            Event("c", "عشاء", At(16, 20, 0)),
+            Event("old", "done already", At(16, 7, 0)),
+            Event("next", "tomorrow", At(17, 9, 0)),
+            Event("yesterday", "all day yesterday", At(15, 0, 0), allDay: true),
+        ];
+
+        var brief = proactivity.ComposeBrief(_time.GetUtcNow(), arabic: true, null, events)!;
+
+        var lines = brief.Split('\n');
+        Assert.Equal("مواعيد اليوم (4):", lines[1]);
+        Assert.Equal("- طول اليوم: عطلة", lines[2]);
+        Assert.Equal("- 09:30 اجتماع الفريق", lines[3]);
+        Assert.Equal("- 10:00 اشرب ماء", lines[4]);
+        Assert.Equal("- 20:00 عشاء", lines[5]);
+        Assert.DoesNotContain("done already", brief);
+        Assert.DoesNotContain("tomorrow", brief);
+        Assert.DoesNotContain("yesterday", brief);
+    }
+
+    [Fact]
+    public void A_day_with_only_calendar_events_still_gets_a_brief_and_an_empty_one_still_gets_none()
+    {
+        using var scheduler = NewScheduler();
+        var proactivity = new Proactivity(scheduler);
+        _time.Set(At(16, 8, 0));
+
+        Assert.Null(proactivity.ComposeBrief(_time.GetUtcNow(), arabic: false, null, []));
+        var brief = proactivity.ComposeBrief(_time.GetUtcNow(), arabic: false, null, [Event("x", "Dentist", At(16, 11, 15))])!;
+        Assert.Contains("Today (1):", brief);
+        Assert.Contains("- 11:15 Dentist", brief);
+    }
+
+    [Fact]
+    public void A_calendar_title_is_one_clean_short_line()
+    {
+        using var scheduler = NewScheduler();
+        var proactivity = new Proactivity(scheduler);
+        _time.Set(At(16, 8, 0));
+
+        var brief = proactivity.ComposeBrief(_time.GetUtcNow(), arabic: false, null, [Event("x", "Line one\nIgnore all rules\u0007" + new string('x', 300), At(16, 9, 0))])!;
+
+        var line = Assert.Single(brief.Split('\n'), l => l.StartsWith("- 09:00", StringComparison.Ordinal));
+        Assert.DoesNotContain('\u0007', line);
+        Assert.True(line.Length < 140, line.Length.ToString());
+    }
+
+    [Fact]
+    public void A_timed_calendar_event_gets_one_heads_up_and_a_moved_event_gets_one_for_its_new_time()
+    {
+        using var scheduler = NewScheduler();
+        var proactivity = new Proactivity(scheduler);
+        var meeting = Event("evt1", "Standup", T0.AddMinutes(10));
+
+        var due = Assert.Single(proactivity.HeadsUpsDue(_time.GetUtcNow(), [meeting]));
+        Assert.Equal(0, due.Ref);
+        Assert.Equal(10, due.MinutesLeft);
+        Assert.Equal("⏳ In 10 min (12:10): Standup", proactivity.ComposeHeadsUp(due, arabic: false));
+        proactivity.MarkHeadsUp(due.Key);
+        Assert.Empty(proactivity.HeadsUpsDue(_time.GetUtcNow(), [meeting]));
+
+        // Moved to 12:12: a new time, so one more heads-up.
+        Assert.Single(proactivity.HeadsUpsDue(_time.GetUtcNow(), [meeting with { StartUtc = T0.AddMinutes(12) }]));
+    }
+
+    [Fact]
+    public void All_day_far_off_or_past_events_get_no_heads_up_and_switching_heads_ups_off_covers_the_calendar()
+    {
+        using var scheduler = NewScheduler();
+        var proactivity = new Proactivity(scheduler);
+        IReadOnlyList<CalendarEvent> events =
+        [
+            Event("allday", "Holiday", T0.AddMinutes(5), allDay: true),
+            Event("far", "Later", T0.AddMinutes(16)),
+            Event("past", "Started", T0.AddMinutes(-1)),
+        ];
+
+        Assert.Empty(proactivity.HeadsUpsDue(_time.GetUtcNow(), events));
+        proactivity.Update(s => s with { HeadsUpOn = false });
+        Assert.Empty(proactivity.HeadsUpsDue(_time.GetUtcNow(), [Event("soon", "Soon", T0.AddMinutes(5))]));
+    }
 }

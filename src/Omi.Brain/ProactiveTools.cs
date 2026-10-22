@@ -15,7 +15,7 @@ public static class ProactiveTools
 
     private static readonly HashSet<string> Reads = new(StringComparer.Ordinal) { "status", "brief_now" };
 
-    public static IReadOnlyList<ToolDefinition> CreateAll(Proactivity proactivity, PersonalAgent? agent = null)
+    public static IReadOnlyList<ToolDefinition> CreateAll(Proactivity proactivity, PersonalAgent? agent = null, ICalendarFeed? calendar = null)
     {
         ArgumentNullException.ThrowIfNull(proactivity);
 
@@ -35,7 +35,7 @@ public static class ProactiveTools
                     new ToolParameter("lang", "ar or en: the language proactive notices use.", ToolParameterKind.String, false, 2),
                 ],
                 ToolSafety.LowRiskAction,
-                (args, _) =>
+                async (args, cancellationToken) =>
                 {
                     var action = args.GetString("action") ?? string.Empty;
                     var minutes = args.GetInt("minutes");
@@ -46,39 +46,58 @@ public static class ProactiveTools
                     switch (action)
                     {
                         case "status":
-                            return Task.FromResult(Reply(true, proactivity.Describe(arabic: true), proactivity.Describe(arabic: false)));
+                            return Reply(true, proactivity.Describe(arabic: true), proactivity.Describe(arabic: false));
                         case "brief_now":
                             var now = proactivity.Scheduler.Clock.GetUtcNow();
                             var context = agent?.DailyContext();
-                            var ar = proactivity.ComposeBrief(now, arabic: true, context?.Arabic) ?? "ما عندك مواعيد اليوم ولا شي معلّق.";
-                            var en = proactivity.ComposeBrief(now, arabic: false, context?.English) ?? "Nothing scheduled today and nothing pending.";
-                            return Task.FromResult(Reply(true, ar, en));
+                            var events = await TodayCalendarAsync(calendar, now, cancellationToken);
+                            var ar = proactivity.ComposeBrief(now, arabic: true, context?.Arabic, events) ?? "ما عندك مواعيد اليوم ولا شي معلّق.";
+                            var en = proactivity.ComposeBrief(now, arabic: false, context?.English, events) ?? "Nothing scheduled today and nothing pending.";
+                            return Reply(true, ar, en);
                         case "brief_on":
-                            return Task.FromResult(Changed(Set(s => s with { BriefOn = true }), "تمام، شغلت ملخص الصباح.", "Done, the morning brief is on."));
+                            return Changed(Set(s => s with { BriefOn = true }), "تمام، شغلت ملخص الصباح.", "Done, the morning brief is on.");
                         case "brief_off":
-                            return Task.FromResult(Changed(Set(s => s with { BriefOn = false }), "تمام، وقفت ملخص الصباح.", "Done, the morning brief is off."));
+                            return Changed(Set(s => s with { BriefOn = false }), "تمام، وقفت ملخص الصباح.", "Done, the morning brief is off.");
                         case "brief_time" when minutes is { } minuteOfDay:
-                            return Task.FromResult(Changed(Set(s => s with { BriefOn = true, BriefMinuteOfDay = minuteOfDay }), "تمام، غيرت وقت ملخص الصباح.", "Done, the morning brief time is changed."));
+                            return Changed(Set(s => s with { BriefOn = true, BriefMinuteOfDay = minuteOfDay }), "تمام، غيرت وقت ملخص الصباح.", "Done, the morning brief time is changed.");
                         case "heads_up_on":
-                            return Task.FromResult(Changed(Set(s => s with { HeadsUpOn = true }), "تمام، بنبهك قبل المواعيد.", "Done, I will give you a heads-up before appointments."));
+                            return Changed(Set(s => s with { HeadsUpOn = true }), "تمام، بنبهك قبل المواعيد.", "Done, I will give you a heads-up before appointments.");
                         case "heads_up_off":
-                            return Task.FromResult(Changed(Set(s => s with { HeadsUpOn = false }), "تمام، وقفت التنبيه قبل المواعيد.", "Done, no more heads-ups before appointments."));
+                            return Changed(Set(s => s with { HeadsUpOn = false }), "تمام، وقفت التنبيه قبل المواعيد.", "Done, no more heads-ups before appointments.");
                         case "heads_up_minutes" when minutes is { } lead:
                             if (lead is < ProactiveSettings.MinHeadsUpMinutes or > ProactiveSettings.MaxHeadsUpMinutes)
                             {
-                                return Task.FromResult(Reply(false,
+                                return Reply(false,
                                     $"اختار وقت بين {ProactiveSettings.MinHeadsUpMinutes} و{ProactiveSettings.MaxHeadsUpMinutes} دقيقة.",
-                                    $"Choose between {ProactiveSettings.MinHeadsUpMinutes} and {ProactiveSettings.MaxHeadsUpMinutes} minutes."));
+                                    $"Choose between {ProactiveSettings.MinHeadsUpMinutes} and {ProactiveSettings.MaxHeadsUpMinutes} minutes.");
                             }
 
-                            return Task.FromResult(Changed(Set(s => s with { HeadsUpOn = true, HeadsUpMinutes = lead }), "تمام، غيرت وقت التنبيه قبل المواعيد.", "Done, the heads-up time is changed."));
+                            return Changed(Set(s => s with { HeadsUpOn = true, HeadsUpMinutes = lead }), "تمام، غيرت وقت التنبيه قبل المواعيد.", "Done, the heads-up time is changed.");
                         default:
-                            return Task.FromResult(Reply(false, "ما فهمتش شن تبي تغير في المبادرة.", "I did not understand that proactive setting."));
+                            return Reply(false, "ما فهمتش شن تبي تغير في المبادرة.", "I did not understand that proactive setting.");
                     }
                 },
                 args => $"Proactive settings ({args.GetString("action")})",
                 null,
                 args => Reads.Contains(args.GetString("action") ?? string.Empty) ? ToolSafety.ReadOnlySafe : ToolSafety.LowRiskAction) { HiddenFromModel = true },
         ];
+    }
+
+    // The brief shown on request includes the calendar; a calendar that cannot be read leaves only the reminders.
+    private static async Task<IReadOnlyList<CalendarEvent>> TodayCalendarAsync(ICalendarFeed? calendar, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (calendar is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return await calendar.EventsAsync(now, now + TimeSpan.FromHours(27), cancellationToken);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            return [];
+        }
     }
 }
