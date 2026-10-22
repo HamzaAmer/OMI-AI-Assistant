@@ -9,6 +9,8 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
 - The GitHub repo `HamzaAmer/jarvis` is NOT this project (a gold-trading Pine Script indicator). Leave it alone.
 - The old local folder `C:\development\Jarvis` is an obsolete copy (only build output differs); the owner deletes it.
 - This laptop belongs to the owner's brother. The owner will move to a new PC (see README "Install OMI on a new PC").
+- Owner's data backup (2026-10-22, encrypted `.omibackup`; the password is kept by the owner, never in any repo or file):
+  private repo `HamzaAmer/OMI-Backups` and the local copy `G:\OMI-Backups\`. The 8 keys were copied into OMI first, so they are in it.
 - Run OMI: `src\Omi.Desktop\bin\Release\net10.0-windows10.0.19041.0\Omi.Desktop.exe` (it starts `Omi.RuntimeHost.exe` beside it).
   Data: `%LOCALAPPDATA%\OMI` (database `omi.db`, logs `runtime.log`, `desktop-errors.log`).
 
