@@ -42,8 +42,8 @@ obj/
 *.user
 TestResults/
 
-# JARVIS local runtime data (database, audit trail, event log) - never committed
-.jarvis-data/
+# OMI local runtime data (database, audit trail, event log) - never committed
+.omi-data/
 *.db
 *.db-journal
 *.db-wal

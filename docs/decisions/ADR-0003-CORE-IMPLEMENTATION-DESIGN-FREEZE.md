@@ -1,4 +1,4 @@
-# ADR-0003 — JARVIS Core Implementation Design v1.0 Freeze
+# ADR-0003 — OMI Core Implementation Design v1.0 Freeze
 
 Status: **ACCEPTED — FROZEN**
 
@@ -10,7 +10,7 @@ Reference: `docs/rfc/RFC-0003-CORE-IMPLEMENTATION-DESIGN.md`
 
 Phase 1B produced an implementation-neutral design for the frozen Core Architecture v1.0: the Core modules, the application and infrastructure boundaries, the decision model, the ports, the test strategy and the first implementation slice. Two design reviews and a final review resolved every design question, and RFC-0003 carries no unresolved blocker. Technology selection and implementation need a stable design to conform to. Freezing it prevents silent drift while leaving technology choices open.
 
-Frozen does not mean finished. JARVIS is not built; no application implementation has started and no implementation technology has been selected.
+Frozen does not mean finished. OMI is not built; no application implementation has started and no implementation technology has been selected.
 
 ## Decisions recorded
 

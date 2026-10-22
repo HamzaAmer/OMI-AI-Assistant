@@ -1,0 +1,15 @@
+<UserControl x:Class="Omi.Desktop.AppsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Running applications as the runtime reports them; bring to front, minimize or maximize through the protected window actions. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,14,16,0">
+        <Border Style="{StaticResource Panel}" MaxWidth="900" HorizontalAlignment="Stretch">
+            <StackPanel>
+                <TextBlock Text="APPLICATIONS" Style="{StaticResource SectionTitle}" />
+                <ItemsControl ItemsSource="{Binding Core.Apps}" />
+                <TextBlock Text="No running applications reported yet. Ask OMI what is open, or to open an app." Style="{StaticResource EmptyText}"
+                           Visibility="{Binding Core.Apps.Count, Converter={StaticResource PresentToVisibility}, ConverterParameter=invert}" />
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>

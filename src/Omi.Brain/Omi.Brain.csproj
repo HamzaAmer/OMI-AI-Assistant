@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Omi.Memory\Omi.Memory.csproj" />
+    <ProjectReference Include="..\Omi.Scheduling\Omi.Scheduling.csproj" />
+    <ProjectReference Include="..\Omi.Intelligence\Omi.Intelligence.csproj" />
+    <ProjectReference Include="..\Omi.Agents\Omi.Agents.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <RootNamespace>Omi.Brain</RootNamespace>
+  </PropertyGroup>
+
+</Project>

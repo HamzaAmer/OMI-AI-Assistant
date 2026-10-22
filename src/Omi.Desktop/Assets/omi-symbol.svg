@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Monochrome flat cyan symbol on pure transparent background for Windows System Tray, overlays, and taskbar badges -->
+  <g id="omi-monochrome-symbol" fill="#00f0ff">
+    <!-- Outer "O" Ring with top clean gap -->
+    <path d="M 440 249.5 A 270 270 0 1 0 584 249.5"
+          fill="none"
+          stroke="#00f0ff"
+          stroke-width="52"
+          stroke-linecap="round" />
+
+    <!-- Interior "M" Fluid Winged Silhouette -->
+    <path d="M 326 572 C 342 418, 436 414, 512 516 C 588 414, 682 418, 698 572 C 674 576, 616 486, 512 584 C 408 486, 350 576, 326 572 Z"
+          fill="#00f0ff" />
+
+    <!-- Central "I" Vertical Beam -->
+    <line x1="512" y1="365" x2="512" y2="675"
+          stroke="#00f0ff"
+          stroke-width="34"
+          stroke-linecap="round" />
+
+    <!-- "I" Top Node / Dot -->
+    <circle cx="512" cy="250" r="25" fill="#00f0ff" />
+  </g>
+</svg>

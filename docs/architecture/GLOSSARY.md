@@ -14,7 +14,7 @@ Terms used across the vision, architecture documents and RFCs. Definitions are c
 
 Terms are listed alphabetically.
 
-**Adapter** — Boundary translator between JARVIS contracts and an external system. Holds no domain decisions.
+**Adapter** — Boundary translator between OMI contracts and an external system. Holds no domain decisions.
 
 **Agent** — A specialized decision-making entity with identity, goal/context, state, policies, capabilities, a decision mechanism and a lifecycle. Replaceable; never a Task owner.
 
@@ -38,7 +38,7 @@ Terms are listed alphabetically.
 
 **Audit Service** — Trusted Platform Service that maintains durable, logically append-oriented security/operational evidence for important platform actions. Distinct from application logs, telemetry, semantic Memory and private reasoning. For a normal protected action its required durable capability is a precondition of execution: audit availability does not grant authority, and authority does not guarantee audit readiness.
 
-**Authority Lease** — A bounded delegation that is valid only while its conditions remain satisfied. A requirement for safe JARVIS delegated autonomy; not an assumption that any given external engine supports it. May require fail-closed behavior on expiry.
+**Authority Lease** — A bounded delegation that is valid only while its conditions remain satisfied. A requirement for safe OMI delegated autonomy; not an assumption that any given external engine supports it. May require fail-closed behavior on expiry.
 
 **Automation** — A persistent trigger + policy + target definition that can create, resume or invoke work when conditions are met. Not automatically a Task.
 
@@ -68,7 +68,7 @@ Terms are listed alphabetically.
 
 **Expiry Disposition Policy** — The explicit policy that determines how already-existing external state or exposure is handled when delegated authority expires or is revoked. It must be defined and authorized before delegated execution is enabled; expiry behavior is never implicit.
 
-**External Side Effect** — An action that changes state outside the reasoning component, or changes durable/shared JARVIS state in a meaningful way.
+**External Side Effect** — An action that changes state outside the reasoning component, or changes durable/shared OMI state in a meaningful way.
 
 **Function** — A bounded deterministic software operation internal to a component, with no independent identity or lifecycle, no autonomous goals, no independent authority, and normally no uncontrolled external side effect. An operation crossing a security, permission or external-effect boundary should generally be a Capability.
 
@@ -76,11 +76,11 @@ Terms are listed alphabetically.
 
 **Infrastructure Service** — A service providing transport or storage-like infrastructure, such as Event Bus, telemetry, persistence infrastructure, indexing/search infrastructure, notification infrastructure. Outside Core and not a governance authority.
 
-**Interface** — A human/system interaction surface (desktop, mobile, voice, CLI, API). An interface to JARVIS, not JARVIS itself.
+**Interface** — A human/system interaction surface (desktop, mobile, voice, CLI, API). An interface to OMI, not OMI itself.
 
-**Irreversible Action** — An action for which JARVIS cannot reliably restore the previous state using a known controlled recovery mechanism. An external "undo" does not by itself make an action reversible.
+**Irreversible Action** — An action for which OMI cannot reliably restore the previous state using a known controlled recovery mechanism. An external "undo" does not by itself make an action reversible.
 
-**JARVIS** — A Personal Intelligence and Agent Operating Platform: a platform that coordinates goals, tasks, events, memory, agents, capabilities, external systems, policies and automation. Intelligent as a system; not a Super Agent.
+**OMI** — A Personal Intelligence and Agent Operating Platform: a platform that coordinates goals, tasks, events, memory, agents, capabilities, external systems, policies and automation. Intelligent as a system; not a Super Agent.
 
 **Memory** — Governed retained context, knowledge and state intended for future use, provided by the Memory Service. Not an Agent, not synonymous with a vector database, not Task Context, not Audit and not authoritative Audit storage. Audit History is not a Memory category. Access is scoped; writes may require governance.
 
@@ -88,7 +88,7 @@ Terms are listed alphabetically.
 
 **Orchestrator** — Executes and supervises plans (dependencies, scheduling, execution progression, waiting/resume, cancellation, retry policy application, recovery coordination, executor assignment/handoff); realized as the Orchestration Service. Deterministic where possible. Coordinates Tasks but does not own their canonical records. Planner ≠ Orchestrator.
 
-**Outcome Reconciliation** — A form of Reconciliation: the process of determining what actually happened in an external or execution system when JARVIS cannot reliably determine the result of an attempted operation (typical question: "What actually happened?"; for example, whether a message was sent, a trade was submitted, or a mutation was applied, or whether a timeout occurred before or after the side effect). It may be required before a potentially harmful retry. Distinct from Audit Reconciliation.
+**Outcome Reconciliation** — A form of Reconciliation: the process of determining what actually happened in an external or execution system when OMI cannot reliably determine the result of an attempted operation (typical question: "What actually happened?"; for example, whether a message was sent, a trade was submitted, or a mutation was applied, or whether a timeout occurred before or after the side effect). It may be required before a potentially harmful retry. Distinct from Audit Reconciliation.
 
 **Planner** — Transforms complex goals into plans, and produces or revises them. Part of the Intelligence Layer. A plan is a proposal and grants no authority.
 

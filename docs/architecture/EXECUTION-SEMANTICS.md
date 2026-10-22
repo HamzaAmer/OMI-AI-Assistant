@@ -21,7 +21,7 @@ Conceptual rules. No queue, persistence or retry-library choice, and no retry co
 - queued actions must be re-authorized before execution
 - a running process must stop at the earliest safe control boundary when its authority is no longer valid
 
-JARVIS does **not** claim that every already-started external operation can be undone. If an external side effect has already occurred, JARVIS records the outcome and may perform a separate **compensating action** if one exists and is authorized.
+OMI does **not** claim that every already-started external operation can be undone. If an external side effect has already occurred, OMI records the outcome and may perform a separate **compensating action** if one exists and is authorized.
 
 **Compensation is not rollback.** A compensating action is a new action with its own authorization, side effects and audit trail.
 
@@ -41,14 +41,14 @@ If Audit Intent was durably accepted, execution began and the effect may have oc
 
 **Reconciliation** is the umbrella concept: a controlled process used to resolve incomplete, uncertain, divergent or missing authoritative state or evidence after execution, delivery, persistence or external-system uncertainty. Foundation defines two specialized forms:
 
-- **Outcome Reconciliation** determines what actually happened in an external or execution system when JARVIS cannot reliably determine the result of an attempted operation ("What actually happened?"). It may be required before a potentially harmful retry.
+- **Outcome Reconciliation** determines what actually happened in an external or execution system when OMI cannot reliably determine the result of an attempted operation ("What actually happened?"). It may be required before a potentially harmful retry.
 - **Audit Reconciliation** restores, completes or correlates missing durable audit evidence for an operation whose audit trail is incomplete ("What authoritative execution evidence is missing or incomplete?"). It does not determine the external business outcome unless that information is needed as evidence and is independently established.
 
 They are separate concerns. An operation may require neither, only Outcome Reconciliation, only Audit Reconciliation, or both. Example: an external action with a known successful outcome but missing completion audit evidence requires Audit Reconciliation, not necessarily Outcome Reconciliation. Example: an action times out and it is not known whether the side effect occurred requires Outcome Reconciliation, and if its audit trail is also incomplete, both. Completing an audit record does not prove an external outcome unless that outcome was independently established. No further reconciliation types are defined at Foundation level.
 
 ### Delivery and recovery
 
-**JARVIS must NOT claim universal "exactly once" execution.** For distributed or event-driven processing, the architecture assumes duplication, retry and uncertain outcomes can occur.
+**OMI must NOT claim universal "exactly once" execution.** For distributed or event-driven processing, the architecture assumes duplication, retry and uncertain outcomes can occur.
 
 Future implementations must therefore support these concepts:
 

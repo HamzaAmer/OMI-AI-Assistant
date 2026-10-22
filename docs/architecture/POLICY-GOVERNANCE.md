@@ -14,7 +14,7 @@ Conceptual only. No UI, policy language syntax or policy engine product.
 
 ### Policy authority
 
-JARVIS v1 has one **Primary Human Authority Principal**. That principal owns policy authority. Agents do not.
+OMI v1 has one **Primary Human Authority Principal**. That principal owns policy authority. Agents do not.
 
 Agents MAY:
 

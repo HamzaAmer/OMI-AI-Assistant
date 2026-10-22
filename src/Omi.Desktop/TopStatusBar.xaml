@@ -1,0 +1,220 @@
+<UserControl x:Class="Omi.Desktop.TopStatusBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Omi.Desktop">
+    <UserControl.Resources>
+        <!-- A status pill: a small dark chip with a dot and a word. -->
+        <Style x:Key="Pill" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource BgBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="{StaticResource BorderThin}" />
+            <Setter Property="CornerRadius" Value="{StaticResource ChipCorner}" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="PillLabel" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="PillValue" TargetType="TextBlock" BasedOn="{StaticResource PillLabel}">
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="5,0,0,0" />
+        </Style>
+
+        <!-- A clickable pill: same shape, with a focus ring for the keyboard. -->
+        <Style x:Key="PillButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+            <Setter Property="Background" Value="{StaticResource BgBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- The view tabs in the far corner. -->
+        <Style x:Key="ViewTab" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </UserControl.Resources>
+
+    <Border Padding="16,8" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Identity: the mark, the name, the version and the local time. -->
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <local:OrbControl Width="26" Height="26" State="{Binding Core.Orb}" Reduced="{Binding ReducedMotion}" Paused="{Binding VisualsPaused}" />
+                <TextBlock Text="OMI" FontFamily="{StaticResource DisplayFont}" FontSize="15" FontWeight="Bold" Margin="10,0,0,0" VerticalAlignment="Center" />
+                <Border Margin="8,0,0,0" Padding="7,2" CornerRadius="{StaticResource ChipCorner}"
+                        Background="{StaticResource AccentWashBrush}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="DESKTOP" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentBrush}" />
+                </Border>
+                <Rectangle Width="1" Height="16" Fill="{StaticResource LineBrush}" Margin="14,0" />
+                <TextBlock Style="{StaticResource PillLabel}" VerticalAlignment="Center">
+                    <Run Text="{Binding Center.DateText, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Center.Clock, Mode=OneWay}" />
+                </TextBlock>
+            </StackPanel>
+
+            <!-- Health and activity, straight from the runtime. -->
+            <WrapPanel Grid.Column="1" Margin="20,0,12,0" VerticalAlignment="Center">
+                <Button Style="{StaticResource PillButton}" x:Name="AiButton" Command="{Binding Center.ToggleAiDetailsCommand}"
+                        ToolTip="AI provider health (click for details)" AutomationProperties.Name="AI health">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{Binding Core.Ai, Converter={StaticResource StateToDot}}" />
+                        <TextBlock Style="{StaticResource PillLabel}" Text="AI:" />
+                        <TextBlock Style="{StaticResource PillValue}" Text="{Binding Center.ProviderStatusText}" />
+                    </StackPanel>
+                </Button>
+
+                <Border Style="{StaticResource Pill}" ToolTip="{Binding Core.VoiceHealthText}">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{Binding Center.VoiceLevel, Converter={StaticResource StateToDot}}" />
+                        <TextBlock Style="{StaticResource PillLabel}" Text="VOICE:" />
+                        <TextBlock Style="{StaticResource PillValue}" Text="{Binding Center.VoiceStatusText}" Foreground="{StaticResource VoiceBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Pill}" Visibility="{Binding ShowTelegramStatus, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{Binding Core.Telegram, Converter={StaticResource StateToDot}}" />
+                        <TextBlock Style="{StaticResource PillLabel}" Text="TELEGRAM:" />
+                        <TextBlock Style="{StaticResource PillValue}" Text="{Binding Center.TelegramStatusText}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Pill}">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{Binding Center.RuntimeLevel, Converter={StaticResource StateToDot}}" />
+                        <TextBlock Style="{StaticResource PillLabel}" Text="RUNTIME:" />
+                        <TextBlock Style="{StaticResource PillValue}" Text="{Binding Center.RuntimeStatusText}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Pill}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource PillLabel}" Text="AGENTS:" />
+                        <TextBlock Style="{StaticResource PillValue}" Text="{Binding Center.AgentCountText}" Foreground="{StaticResource TextBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <Border>
+                    <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource Pill}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Center.HasPendingApprovals}" Value="True">
+                                    <Setter Property="BorderBrush" Value="{StaticResource WarnBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource PillLabel}" Text="APPROVALS:" />
+                        <TextBlock Style="{StaticResource PillValue}" Text="{Binding Center.ApprovalCountText}" />
+                    </StackPanel>
+                </Border>
+            </WrapPanel>
+
+            <!-- View tabs and the settings. -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="HUD">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource ViewTab}">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderBrush" Value="Transparent" />
+                            <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
+                            <Setter Property="Padding" Value="10,4" />
+                            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                            <Setter Property="FontSize" Value="11" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter Property="Command" Value="{Binding Center.SelectCommand}" />
+                            <Setter Property="CommandParameter" Value="Home" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Center.IsHome}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource HoverBrush}" />
+                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="CORE" Style="{StaticResource ViewTab}" Command="{Binding Center.SelectCommand}" CommandParameter="Home" />
+                <Button Content="TELEMETRY" Command="{Binding Center.SelectCommand}" CommandParameter="System">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource ViewTab}">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderBrush" Value="Transparent" />
+                            <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
+                            <Setter Property="Padding" Value="10,4" />
+                            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+                            <Setter Property="FontSize" Value="11" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter Property="Command" Value="{Binding Center.SelectCommand}" />
+                            <Setter Property="CommandParameter" Value="System" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Center.IsSystem}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource HoverBrush}" />
+                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+
+                <Rectangle Width="1" Height="16" Fill="{StaticResource LineBrush}" Margin="12,0" />
+
+                <ToggleButton x:Name="SettingsToggle" IsChecked="{Binding SettingsOpen, Mode=TwoWay}" Width="32" Height="32" Background="Transparent"
+                              BorderThickness="0" Foreground="{StaticResource DimBrush}" FontFamily="{StaticResource IconFont}" FontSize="15" Content="&#xE713;"
+                              Cursor="Hand" ToolTip="Settings" AutomationProperties.Name="Settings" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <!-- AI health details: provider status without keys, tokens or raw errors -->
+            <Popup IsOpen="{Binding Center.AiDetailsOpen, Mode=TwoWay}" PlacementTarget="{Binding ElementName=AiButton}" Placement="Bottom" StaysOpen="True" AllowsTransparency="True">
+                <Border Style="{StaticResource Panel}" Width="320" Margin="0,6,0,0" BorderBrush="{StaticResource LineStrongBrush}">
+                    <StackPanel>
+                        <TextBlock Text="AI PROVIDERS" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Text="{Binding Core.AiText}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Center.AiDetail}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                    </StackPanel>
+                </Border>
+            </Popup>
+
+            <!-- Settings (minimal) -->
+            <Popup IsOpen="{Binding SettingsOpen, Mode=TwoWay}" PlacementTarget="{Binding ElementName=SettingsToggle}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                <Border Style="{StaticResource Panel}" Width="290" Margin="0,6,0,0" BorderBrush="{StaticResource LineStrongBrush}">
+                    <StackPanel>
+                        <TextBlock Text="SETTINGS" Style="{StaticResource SectionTitle}" />
+                        <CheckBox Content="Minimize to tray when closed" IsChecked="{Binding MinimizeToTray, Mode=TwoWay}" />
+                        <CheckBox Content="Reduce motion" IsChecked="{Binding ReducedMotion, Mode=TwoWay}" />
+                        <CheckBox Content="Show Telegram status" IsChecked="{Binding ShowTelegramStatus, Mode=TwoWay}" />
+                        <CheckBox Content="Start the OMI runtime with Windows" IsChecked="{Binding StartRuntimeAtLogin, Mode=TwoWay}" />
+                        <CheckBox Content="Open this window when I sign in" IsChecked="{Binding StartAtLogin, Mode=TwoWay}" />
+                        <TextBlock Text="Language" Style="{StaticResource Caption}" Margin="0,12,0,4" />
+                        <ComboBox SelectedValuePath="Tag" SelectedValue="{Binding Language, Mode=TwoWay}">
+                            <ComboBoxItem Content="Auto" Tag="auto" />
+                            <ComboBoxItem Content="Arabic" Tag="ar" />
+                            <ComboBoxItem Content="English" Tag="en" />
+                        </ComboBox>
+                    </StackPanel>
+                </Border>
+            </Popup>
+        </Grid>
+    </Border>
+</UserControl>

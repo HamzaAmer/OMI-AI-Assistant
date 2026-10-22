@@ -4,7 +4,7 @@ Status: **CORE ARCHITECTURE v1.0 — FROZEN** (accepted with RFC-0002 on 2026-10
 
 ## Purpose
 
-Define the JARVIS Core as the smallest stable kernel of canonical platform semantics: what it owns, what it never owns, which way dependencies point, how its invariants are enforced independently of Agent intelligence, and who owns what.
+Define the OMI Core as the smallest stable kernel of canonical platform semantics: what it owns, what it never owns, which way dependencies point, how its invariants are enforced independently of Agent intelligence, and who owns what.
 
 ## Scope
 

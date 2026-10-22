@@ -77,7 +77,7 @@ A waiting Task holds no executor and consumes no Agent runtime. When it resumes,
 
 ### Autonomous external engines and standing automations
 
-- Autonomous engine activity (e.g. individual Gold Dash trades) is not automatically a JARVIS Task. A Task may supervise a Delegated Execution Session. See DELEGATED-EXECUTION.md.
+- Autonomous engine activity (e.g. individual Gold Dash trades) is not automatically a OMI Task. A Task may supervise a Delegated Execution Session. See DELEGATED-EXECUTION.md.
 - A standing Automation is not a Task. See AUTOMATION-MODEL.md.
 
 ### Recovery

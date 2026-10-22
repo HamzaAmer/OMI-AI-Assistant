@@ -4,7 +4,7 @@ Status: **FOUNDATION ARCHITECTURE v1.0 — FROZEN** (accepted with RFC-0001 on 2
 
 ## Purpose
 
-Establish the conceptual layering of JARVIS and what each layer may and may not do.
+Establish the conceptual layering of OMI and what each layer may and may not do.
 
 ## Scope
 
@@ -17,7 +17,7 @@ Conceptual layers only. No code, schemas, products or deployment topology. Layer
 The numbering is an enumeration, not a strict call hierarchy. The binding rules are the invariants below.
 
 ```
-Interfaces (desktop, mobile, voice, CLI, API)        -- interfaces to JARVIS, outside the layers
+Interfaces (desktop, mobile, voice, CLI, API)        -- interfaces to OMI, outside the layers
 
 1. CORE / KERNEL
    canonical invariants, canonical Task semantics, identity primitives,
@@ -39,7 +39,7 @@ Interfaces (desktop, mobile, voice, CLI, API)        -- interfaces to JARVIS, ou
    Workflows where they execute effects, Adapters, External Systems
 ```
 
-### 1. JARVIS Core / Kernel
+### 1. OMI Core / Kernel
 
 The smallest trusted platform layer. It owns only platform invariants and canonical coordination concepts. Conceptually it may own:
 

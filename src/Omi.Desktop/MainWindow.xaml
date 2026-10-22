@@ -1,0 +1,100 @@
+<Window x:Class="Omi.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Omi.Desktop"
+        xmlns:shell="clr-namespace:Omi.Shell;assembly=Omi.Shell"
+        Title="OMI" Icon="Assets/omi.ico" Width="1440" Height="900" MinWidth="1000" MinHeight="640"
+        Background="{StaticResource BgBrush}" Foreground="{StaticResource TextBrush}"
+        FontFamily="{StaticResource UiFont}" FontSize="{StaticResource FontSizeBody}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Ideal"
+        FlowDirection="{Binding ChromeFlowDirection}">
+
+    <!-- The command center: top status bar, the command rail down the left, the selected workspace, the conversation drawer
+         and the command bar along the bottom. Every part is its own control bound to the window view-model; this file only
+         arranges them. -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <local:TopStatusBar x:Name="TopBar" Grid.Row="0" Grid.ColumnSpan="2" />
+        <local:ApprovalCenter Grid.Row="1" Grid.ColumnSpan="2" />
+
+        <!-- The rail runs the full height of the window, as in the design; the command bar sits to its right. -->
+        <local:CommandRail Grid.Row="2" Grid.RowSpan="3" Grid.Column="0" />
+
+        <Grid Grid.Row="2" Grid.Column="1">
+            <local:HomeView Visibility="{Binding Center.IsHome, Converter={StaticResource BoolToVisibility}}" />
+            <local:AgentsView Visibility="{Binding Center.IsAgents, Converter={StaticResource BoolToVisibility}}" />
+            <local:AppsView Visibility="{Binding Center.IsApplications, Converter={StaticResource BoolToVisibility}}" />
+            <local:FilesView Visibility="{Binding Center.IsFiles, Converter={StaticResource BoolToVisibility}}" />
+            <local:BrowserView Visibility="{Binding Center.IsBrowser, Converter={StaticResource BoolToVisibility}}" />
+            <local:SchedulesView Visibility="{Binding Center.IsSchedules, Converter={StaticResource BoolToVisibility}}" />
+            <local:MemoryView Visibility="{Binding Center.IsMemory, Converter={StaticResource BoolToVisibility}}" />
+            <local:SystemView Visibility="{Binding Center.IsSystem, Converter={StaticResource BoolToVisibility}}" />
+        </Grid>
+
+        <local:ResultHost Grid.Row="3" Grid.Column="1" MaxHeight="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType={x:Type Window}}, Converter={StaticResource FractionOf}, ConverterParameter=0.28}" Visibility="{Binding Center.ChatOpen, Converter={StaticResource BoolToVisibility}}" />
+        <local:CommandBar x:Name="Bar" Grid.Row="4" Grid.Column="1" />
+
+        <!-- Import preview: read-only until the owner confirms, then the normal approval card follows -->
+        <Popup IsOpen="{Binding Core.ImportOpen, Mode=OneWay}" Placement="Center" PlacementTarget="{Binding ElementName=Bar}"
+               StaysOpen="True" AllowsTransparency="True">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineStrongBrush}" BorderThickness="{StaticResource BorderThin}"
+                    CornerRadius="{StaticResource PanelCorner}" Padding="20" Width="560" MaxHeight="520" DataContext="{Binding Core.ImportPreview}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="IMPORT PROFILE" Style="{StaticResource SectionTitle}" />
+                    <StackPanel Grid.Row="1" Margin="0,0,0,10">
+                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Error}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}" />
+                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                        <ItemsControl ItemsSource="{Binding Warnings}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding Rows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type shell:ImportRowViewModel}">
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="80" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Action}" Style="{StaticResource Caption}" FontWeight="SemiBold" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Label}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                        <Button Content="Cancel" Style="{StaticResource FlatButton}" Margin="0,0,8,0" Padding="16,6" Click="OnImportCancel" />
+                        <Button Content="Import" Style="{StaticResource AccentButton}" Padding="16,6" IsEnabled="{Binding CanImport}" Click="OnImportConfirm" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Popup>
+    </Grid>
+</Window>

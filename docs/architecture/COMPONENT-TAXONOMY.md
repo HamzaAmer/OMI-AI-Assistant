@@ -34,7 +34,7 @@ Do not use agentic behavior where deterministic logic is sufficient.
 | **FUNCTION** | A bounded deterministic software operation internal to a component. It has no independent identity, no independent lifecycle, does not autonomously choose goals, does not independently hold authority, and should normally have no uncontrolled external side effect. |
 | **CAPABILITY / TOOL** | A bounded executable action, exposed across a controlled execution boundary. It does not independently "think". Every Capability definition eventually declares a Baseline Capability Classification; the Policy Engine may add a Contextual Policy Classification that only elevates restriction (CAPABILITY-EXECUTION-MODEL.md). |
 | **WORKFLOW** | A predefined deterministic or semi-deterministic sequence of steps. |
-| **ADAPTER** | Boundary translator between JARVIS contracts and an external system. |
+| **ADAPTER** | Boundary translator between OMI contracts and an external system. |
 | **INTERFACE** | Human/system interaction surface: desktop, mobile, voice, CLI, API. |
 | **PLANNER** | Transforms complex goals into plans (Intelligence Layer). |
 | **ORCHESTRATOR** | Executes and supervises plans: dependencies, scheduling, retries, timeouts, cancellation, concurrency, recovery, executor assignment/handoff (realized as the Orchestration Service). Deterministic where possible; it coordinates Tasks but does not own Task records (the Task Service does). |
@@ -55,12 +55,12 @@ If an operation crosses a security, permission or external-effect boundary, it s
 - A Workflow does not choose its own steps at runtime beyond predefined branching; if it does, it is an Agent.
 - Planner plans (Intelligence Layer); Orchestrator executes and supervises (Orchestration Service). **Planner ≠ Orchestrator.** A plan grants no authority. An Agent MAY be used to implement a Planner; that is an implementation choice.
 - An Adapter translates; it holds no domain decisions.
-- An Interface is not JARVIS and holds no platform logic.
+- An Interface is not OMI and holds no platform logic.
 - An Automation (AUTOMATION-MODEL.md) is a definition, not a component kind, and is not an Agent.
 
 ### Gold Dash
 
-Gold Dash should **not** be forced into the Agent abstraction merely because JARVIS is multi-agent.
+Gold Dash should **not** be forced into the Agent abstraction merely because OMI is multi-agent.
 
 Gold Dash is currently classified as: **External Specialized Trading Engine.** It is reached through an Adapter under a Delegated Execution Session (DELEGATED-EXECUTION.md).
 

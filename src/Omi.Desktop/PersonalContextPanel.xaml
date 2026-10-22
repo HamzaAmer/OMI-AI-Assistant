@@ -1,0 +1,54 @@
+<UserControl x:Class="Omi.Desktop.PersonalContextPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- A compact reading of the personal agent: focus, next action, a goal, open loops and a short identity line.
+         Full detail is in Agents and Memory. Every line comes from the personal agent; nothing is written here. -->
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center" Fill="{StaticResource AccentBrush}" />
+                <TextBlock Grid.Column="1" Text="PERSONAL CONTEXT" Style="{StaticResource SectionTitle}" Margin="0" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Text="[SYNCED]" Style="{StaticResource Caption}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" />
+            </Grid>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="ACTIVE FOCUS" Style="{StaticResource Caption}" FontSize="10" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Center.PersonalFocus}" FontWeight="Bold" Margin="0,2,0,0" TextWrapping="Wrap"
+                               Visibility="{Binding Center.PersonalFocus, Converter={StaticResource PresentToVisibility}}" />
+
+                    <TextBlock Text="NEXT ACTION" Style="{StaticResource Caption}" FontSize="10" FontWeight="SemiBold" Margin="0,10,0,0" />
+                    <TextBlock Text="{Binding Center.PersonalNext}" Foreground="{StaticResource AccentBrush}" Margin="0,2,0,0" TextWrapping="Wrap"
+                               Visibility="{Binding Center.PersonalNext, Converter={StaticResource PresentToVisibility}}" />
+
+                    <TextBlock Text="TOP GOAL" Style="{StaticResource Caption}" FontSize="10" FontWeight="SemiBold" Margin="0,10,0,0" />
+                    <TextBlock Text="{Binding Center.PersonalGoal}" Margin="0,2,0,0" TextWrapping="Wrap"
+                               Visibility="{Binding Center.PersonalGoal, Converter={StaticResource PresentToVisibility}}" />
+
+                    <DockPanel Margin="0,10,0,0">
+                        <TextBlock DockPanel.Dock="Left" Text="OPEN LOOPS" Style="{StaticResource Caption}" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Border DockPanel.Dock="Right" Background="{StaticResource WarnWashBrush}" BorderBrush="{StaticResource WarnBrush}"
+                                BorderThickness="1" CornerRadius="4" Padding="8,2"
+                                Visibility="{Binding Center.PersonalLoops, Converter={StaticResource PresentToVisibility}}">
+                            <TextBlock Text="{Binding Center.PersonalLoops}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource WarnBrush}" />
+                        </Border>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- The short identity line from what the owner has taught OMI. -->
+            <StackPanel Margin="0,10,0,0" Visibility="{Binding Center.IdentitySummary, Converter={StaticResource PresentToVisibility}}">
+                <TextBlock Text="YOU" Style="{StaticResource Caption}" FontSize="10" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Center.IdentitySummary}" TextWrapping="Wrap" Margin="0,2,0,0" />
+            </StackPanel>
+
+            <TextBlock Text="Nothing here yet. As you use OMI it shows your focus, next action and goals." Style="{StaticResource EmptyText}"
+                       Visibility="{Binding Center.HasContext, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+        </StackPanel>
+    </Border>
+</UserControl>

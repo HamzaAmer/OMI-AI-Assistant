@@ -1,0 +1,14 @@
+<UserControl x:Class="Omi.Desktop.BrowserView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- The runtime does not report browser tabs, the active page or downloads to the Desktop yet, so this shows a deliberate empty state. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,14,16,0">
+        <Border Style="{StaticResource Panel}" MaxWidth="900" HorizontalAlignment="Stretch">
+            <StackPanel>
+                <TextBlock Text="BROWSER" Style="{StaticResource SectionTitle}" />
+                <TextBlock Text="No browser session is reported to the Desktop yet." FontWeight="SemiBold" />
+                <TextBlock Text="Managed tabs, the active page and downloads will appear here once the browser capability reports them. You can still ask OMI to open a page in the command bar." Style="{StaticResource Caption}" Margin="0,6,0,0" />
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "profile": {
+    "identity": {
+      "preferred_name": "Sample Owner",
+      "preferred_language": "Arabic"
+    },
+    "preferences": {
+      "explanation_style": "Simple, clear, step-by-step",
+      "response_style": "Direct, low fluff"
+    },
+    "projects": {
+      "main_project": "OMI",
+      "sample_app": "A sample web application used as an example project",
+      "sample_engine": "A sample automation engine idea"
+    },
+    "devices": {
+      "primary_laptop": "Sample Laptop Model X",
+      "operating_system": "Windows 11 Pro"
+    },
+    "goals": {
+      "omi_goal": "Build OMI into a persistent personal assistant"
+    }
+  }
+}

@@ -1,20 +1,20 @@
-# ADR-0001 — JARVIS Foundation Architecture v1.0 Freeze
+# ADR-0001 — OMI Foundation Architecture v1.0 Freeze
 
 Status: **ACCEPTED — FROZEN**
 
 Date: 2026-10-08
 
-Reference: `docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md`
+Reference: `docs/rfc/RFC-0001-OMI-PLATFORM-FOUNDATION.md`
 
 ## Why the Foundation is being frozen
 
 Phase 0 produced a consistent, reviewed set of platform-level architecture decisions: three architecture reviews and a terminology closure resolved every Foundation-level question, and RFC-0001 carries no unresolved blocker. Later phases (Core architecture, then implementation) need a stable baseline to conform to. Freezing it prevents silent drift while leaving implementation detail open.
 
-Frozen does not mean finished. JARVIS is not built; no application implementation has started. The freeze fixes architectural direction and vocabulary, not the system.
+Frozen does not mean finished. OMI is not built; no application implementation has started. The freeze fixes architectural direction and vocabulary, not the system.
 
 ## Major architectural invariants
 
-- JARVIS is a platform, not a Super Agent. Interfaces are not JARVIS.
+- OMI is a platform, not a Super Agent. Interfaces are not OMI.
 - Core remains minimal and contains no domain intelligence; it is not the "brain" and does not persist Task records.
 - The platform owns Tasks; the Task Service is their system of record. Orchestration coordinates Tasks but does not own their records.
 - A Task has one Primary Task Executor at a time; parallel work uses child Tasks or Workflow branches.
@@ -33,7 +33,7 @@ Frozen does not mean finished. JARVIS is not built; no application implementatio
 
 ## What is included in the freeze
 
-`docs/vision/JARVIS-VISION-v0.1.md`, the thirteen documents in `docs/architecture/`, RFC-0001, and this ADR. Accepted file hashes are recorded in `FOUNDATION-v1.0-MANIFEST.md`.
+`docs/vision/OMI-VISION-v0.1.md`, the thirteen documents in `docs/architecture/`, RFC-0001, and this ADR. Accepted file hashes are recorded in `FOUNDATION-v1.0-MANIFEST.md`.
 
 ## What remains intentionally undecided
 

@@ -4,7 +4,7 @@ Status: **FOUNDATION ARCHITECTURE v1.0 — FROZEN** (accepted with RFC-0001 on 2
 
 ## Purpose
 
-Define how JARVIS lets an autonomous external engine act within bounded authority, using Gold Dash as the motivating case, without forcing the engine's internal activity into the Task abstraction and without assuming the engine can already honor lease semantics.
+Define how OMI lets an autonomous external engine act within bounded authority, using Gold Dash as the motivating case, without forcing the engine's internal activity into the Task abstraction and without assuming the engine can already honor lease semantics.
 
 ## Scope
 
@@ -14,14 +14,14 @@ Conceptual. No Trading Contract API, no heartbeat intervals, no trading limits, 
 
 ### Gold Dash is autonomous
 
-Gold Dash is an autonomous external specialized engine (classification: External Specialized Trading Engine). **Each Gold Dash trade is not modeled as a separate JARVIS Task** merely to fit the Task abstraction.
+Gold Dash is an autonomous external specialized engine (classification: External Specialized Trading Engine). **Each Gold Dash trade is not modeled as a separate OMI Task** merely to fit the Task abstraction.
 
 ### Delegated Execution Session
 
 A **Delegated Execution Session** is a controlled period during which an external autonomous engine is authorized to perform a bounded class of actions under an explicit policy envelope.
 
 ```
-JARVIS
+OMI
   → Delegated Authority
     → Trading Contract
       → Gold Dash Adapter
@@ -30,9 +30,9 @@ JARVIS
 
 The authority may be constrained by: environment, account, instruments, allowed action class, risk policy, time/expiry, operational state. No actual trading limits are defined here.
 
-During a session, Gold Dash may independently generate multiple trades within its authorized envelope. Each may produce Events back to JARVIS. Conceptual examples (names not frozen): TradeOpened, TradeModified, TradeClosed, RiskLimitReached, EnginePaused, EngineFailure.
+During a session, Gold Dash may independently generate multiple trades within its authorized envelope. Each may produce Events back to OMI. Conceptual examples (names not frozen): TradeOpened, TradeModified, TradeClosed, RiskLimitReached, EnginePaused, EngineFailure.
 
-A JARVIS Task may manage or supervise the session. **Individual trades are not automatically JARVIS Tasks.** Engine Events follow the normal Event rules. Session start/stop/expiry is audited (AUDIT-MODEL.md).
+A OMI Task may manage or supervise the session. **Individual trades are not automatically OMI Tasks.** Engine Events follow the normal Event rules. Session start/stop/expiry is audited (AUDIT-MODEL.md).
 
 ### Control boundary
 
@@ -40,7 +40,7 @@ A JARVIS Task may manage or supervise the session. **Individual trades are not a
 
 ### Emergency control
 
-No hidden bypass path is allowed. If an external system exposes an independent safe control mechanism, it may be modeled as a separate **Emergency Control Capability** reached via an explicit Emergency Adapter, separately authorized, policy-controlled, audited and subject to the PEP (CAPABILITY-EXECUTION-MODEL.md). No such interface is assumed or invented for Gold Dash. If none exists, JARVIS honestly reports loss of control.
+No hidden bypass path is allowed. If an external system exposes an independent safe control mechanism, it may be modeled as a separate **Emergency Control Capability** reached via an explicit Emergency Adapter, separately authorized, policy-controlled, audited and subject to the PEP (CAPABILITY-EXECUTION-MODEL.md). No such interface is assumed or invented for Gold Dash. If none exists, OMI honestly reports loss of control.
 
 Actions that pause, halt, revoke or disable delegated execution reduce risk and may be authorized by applicable emergency/safety policy as Safety-Reducing Emergency Actions, which may proceed under audit failure only within the narrow exception in AUDIT-MODEL.md (they pass the PEP, cannot broaden authority, and cannot start or widen delegated activity). Starting, enabling or broadening delegated execution is never covered by that exception and requires normal durable audit. Which specific Capabilities qualify is not classified here.
 
@@ -50,15 +50,15 @@ Delegation chaining is denied by default in v1. A recipient of delegated authori
 
 ### Authority Lease
 
-JARVIS cannot guarantee immediate control over an unavailable external system. An **Authority Lease** is a bounded delegation that is valid only while its conditions remain satisfied. Heartbeat intervals and implementation are not defined. For safety-critical delegated systems, future policy may require fail-closed behavior after lease expiry.
+OMI cannot guarantee immediate control over an unavailable external system. An **Authority Lease** is a bounded delegation that is valid only while its conditions remain satisfied. Heartbeat intervals and implementation are not defined. For safety-critical delegated systems, future policy may require fail-closed behavior after lease expiry.
 
-**An Authority Lease is a requirement for safe JARVIS delegated autonomy. It is not an assumption that Gold Dash already supports it.** Gold Dash remains frozen; JARVIS must not modify Gold Dash merely to satisfy this architecture phase.
+**An Authority Lease is a requirement for safe OMI delegated autonomy. It is not an assumption that Gold Dash already supports it.** Gold Dash remains frozen; OMI must not modify Gold Dash merely to satisfy this architecture phase.
 
 Lease enforcement may eventually be provided by the integration boundary, an Adapter, an external supervisory mechanism, or native engine support. No implementation choice is approved.
 
-**Gate:** before autonomous delegated execution is enabled for Gold Dash (or any integration), the integration must prove that the actual control boundary can enforce the required lease semantics. If it cannot reliably prevent NEW delegated actions after authority expiry/revocation, JARVIS must NOT enable autonomous delegated execution for that integration. It may still support observation, analysis, reporting and manually authorized operations, depending on future contracts.
+**Gate:** before autonomous delegated execution is enabled for Gold Dash (or any integration), the integration must prove that the actual control boundary can enforce the required lease semantics. If it cannot reliably prevent NEW delegated actions after authority expiry/revocation, OMI must NOT enable autonomous delegated execution for that integration. It may still support observation, analysis, reporting and manually authorized operations, depending on future contracts.
 
-Losing JARVIS connectivity must not silently create permanent unlimited authority.
+Losing OMI connectivity must not silently create permanent unlimited authority.
 
 ### Lease expiry and existing exposure
 
@@ -98,8 +98,8 @@ The second is governed by an **Expiry Disposition Policy**: it determines how ex
 ## Risks / Failure Modes
 
 - No integration boundary can enforce lease semantics for a frozen engine; autonomous delegation stays disabled.
-- The engine's own safeguards are the only effective control when JARVIS cannot reach it.
-- Event loss or duplication causes JARVIS's view of engine state to diverge from truth; Outcome Reconciliation of what the engine actually did is required.
+- The engine's own safeguards are the only effective control when OMI cannot reach it.
+- Event loss or duplication causes OMI's view of engine state to diverge from truth; Outcome Reconciliation of what the engine actually did is required.
 - An Expiry Disposition Policy chosen later is itself harmful (e.g. forced exit at a bad time, or freeze with unmanaged exposure).
 - The Session abstraction is reused for engines that do not fit it.
 

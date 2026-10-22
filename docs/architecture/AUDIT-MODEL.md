@@ -41,15 +41,15 @@ Protected Action Request
           → Audit Completion Evidence
 ```
 
-JARVIS must be able to establish durable audit evidence for protected execution.
+OMI must be able to establish durable audit evidence for protected execution.
 
-**Audit Intent** is durable evidence created before a protected external side effect begins, recording that a specific authorized operation is about to be attempted. Conceptually it identifies: actor, initiating principal, operation identity, Task/correlation context when applicable, Capability/action, target/resource, authorization basis, policy decision, environment, and intended execution. It does not prove the side effect occurred; it proves JARVIS authorized and attempted to begin a controlled operation.
+**Audit Intent** is durable evidence created before a protected external side effect begins, recording that a specific authorized operation is about to be attempted. Conceptually it identifies: actor, initiating principal, operation identity, Task/correlation context when applicable, Capability/action, target/resource, authorization basis, policy decision, environment, and intended execution. It does not prove the side effect occurred; it proves OMI authorized and attempted to begin a controlled operation.
 
 **Audit Completion Evidence** is durable evidence written after execution reaches a known outcome, or after the platform determines the outcome is UNKNOWN. It may record: success, failure, denied execution, partial result, unknown outcome, external effect status, an Audit and/or Outcome Reconciliation requirement. It references the operation identity and, where applicable, the Audit Intent.
 
 ### Normal protected actions: audit fails closed
 
-If JARVIS cannot establish the minimum required durable Audit Intent before the protected side effect begins, **the external side effect MUST NOT begin**. The outcome is DENY or PAUSE according to policy and Task semantics. The system must not silently downgrade to unaudited execution. This applies independently of PDP availability.
+If OMI cannot establish the minimum required durable Audit Intent before the protected side effect begins, **the external side effect MUST NOT begin**. The outcome is DENY or PAUSE according to policy and Task semantics. The system must not silently downgrade to unaudited execution. This applies independently of PDP availability.
 
 **Audit availability does not grant authority. Policy authority does not guarantee audit readiness.** For a normal protected action both must hold:
 
@@ -68,7 +68,7 @@ An **Approved Durable Audit Buffer** may later be supported: a trusted durable m
 
 ### Safety-Reducing Emergency Action exception
 
-Audit infrastructure failure must not automatically prevent JARVIS from reducing immediate risk. A **Safety-Reducing Emergency Action** is a narrowly scoped action whose primary purpose is to reduce, stop or contain an already-existing hazardous or unauthorized operating condition. Conceptual examples (not Capability classifications): pause, halt, revoke, disable delegated execution, activate a kill control.
+Audit infrastructure failure must not automatically prevent OMI from reducing immediate risk. A **Safety-Reducing Emergency Action** is a narrowly scoped action whose primary purpose is to reduce, stop or contain an already-existing hazardous or unauthorized operating condition. Conceptual examples (not Capability classifications): pause, halt, revoke, disable delegated execution, activate a kill control.
 
 It MAY proceed when the primary Audit Service is unavailable ONLY when:
 
@@ -79,13 +79,13 @@ It MAY proceed when the primary Audit Service is unavailable ONLY when:
 - execution still passes the Policy Enforcement Point, and
 - the system attempts to create durable fallback audit evidence where available.
 
-**The audit system must never become the reason JARVIS is unable to revoke authority or stop dangerous autonomous activity.**
+**The audit system must never become the reason OMI is unable to revoke authority or stop dangerous autonomous activity.**
 
 **Total audit persistence failure.** If both the primary Audit Service and every Approved Durable Audit Buffer are unavailable, a Safety-Reducing Emergency Action MAY still proceed only if existing policy explicitly authorizes execution under that failure condition. The exception is narrow and may NEVER be used for: starting new autonomous work, increasing authority, executing discretionary financial actions, sending ordinary external communications, broadening delegated execution, ordinary production mutation, or convenience operations.
 
 ### Audit Gap Incident
 
-When emergency execution occurs without durable audit persistence, JARVIS must create an **Audit Gap Incident** as soon as durable audit capability becomes available. It is a security/operational condition indicating that an action was permitted under an explicitly authorized emergency exception while normal durable audit persistence was unavailable. It must be explicitly visible, resolved through Audit Reconciliation when audit capability returns, linked to available operation/context evidence, treated as exceptional, and never silently ignored. It is not normal behavior and is not equivalent to successful audit recording. No incident-management subsystem is designed here.
+When emergency execution occurs without durable audit persistence, OMI must create an **Audit Gap Incident** as soon as durable audit capability becomes available. It is a security/operational condition indicating that an action was permitted under an explicitly authorized emergency exception while normal durable audit persistence was unavailable. It must be explicitly visible, resolved through Audit Reconciliation when audit capability returns, linked to available operation/context evidence, treated as exceptional, and never silently ignored. It is not normal behavior and is not equivalent to successful audit recording. No incident-management subsystem is designed here.
 
 ### Audit failure after effect execution
 

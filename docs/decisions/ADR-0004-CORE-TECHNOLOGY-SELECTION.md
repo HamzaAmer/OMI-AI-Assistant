@@ -1,4 +1,4 @@
-# ADR-0004 — JARVIS Core Technology Selection v1.0
+# ADR-0004 — OMI Core Technology Selection v1.0
 
 Status: **ACCEPTED — FROZEN**
 
@@ -8,7 +8,7 @@ Reference: `docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md`
 
 ## Decision
 
-**C# 14 on .NET 10 LTS is the canonical implementation technology for the JARVIS Core.**
+**C# 14 on .NET 10 LTS is the canonical implementation technology for the OMI Core.**
 
 - Language: C# 14
 - Runtime: .NET 10 LTS
@@ -25,7 +25,7 @@ RFC-0004 evaluated Python 3.14, TypeScript on Node.js 24 LTS, Rust 1.99 and C# o
 3. Strong testing and tooling ecosystem.
 4. Excellent Windows development and tooling fit.
 5. Better development velocity and lower cognitive cost than Rust for this Core.
-6. Future Python Agents remain practical because Agents integrate through language-neutral JARVIS contracts rather than depending directly on the Core library.
+6. Future Python Agents remain practical because Agents integrate through language-neutral OMI contracts rather than depending directly on the Core library.
 
 ## Alternatives recorded
 
@@ -38,8 +38,8 @@ RFC-0004 evaluated Python 3.14, TypeScript on Node.js 24 LTS, Rust 1.99 and C# o
 
 This decision selects the primary implementation language and runtime of the **Core** only.
 
-- It does **not** require the entire JARVIS platform, its services or its Agents to use C#.
-- The system remains intentionally capable of polyglot Agents and services. Agents integrate through language-neutral JARVIS contracts, not through the Core library.
+- It does **not** require the entire OMI platform, its services or its Agents to use C#.
+- The system remains intentionally capable of polyglot Agents and services. Agents integrate through language-neutral OMI contracts, not through the Core library.
 - It does not select a framework, database, message broker, orchestration product, AI framework, LLM provider, cloud platform, identifier format, serialization format, test library or any package. The Core remains dependency-light, and each such choice requires its own recorded decision.
 - It does not alter the frozen Foundation Architecture, Core Architecture or Core Implementation Design. The Core must still be deterministic, infrastructure-free, free of I/O and independent of services, Agents and LLMs; C# is the means of implementing those frozen rules, not a change to them.
 

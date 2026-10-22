@@ -1,0 +1,32 @@
+<UserControl x:Class="Omi.Desktop.QuickModulesPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="QuickRow" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Command" Value="{Binding Center.SelectCommand}" />
+        </Style>
+    </UserControl.Resources>
+    <!-- Shortcuts into the modules, each with a real count; they only switch the view. -->
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <TextBlock Text="QUICK ACCESS" Style="{StaticResource SectionTitle}" />
+            <Button Style="{StaticResource QuickRow}" CommandParameter="Applications" ToolTip="Open Applications">
+                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Core.Apps.Count}" Foreground="{StaticResource AccentBrush}" /><TextBlock Text="Running apps" /></DockPanel>
+            </Button>
+            <Button Style="{StaticResource QuickRow}" CommandParameter="Files" ToolTip="Open Files">
+                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Center.RecentFiles.Count}" Foreground="{StaticResource AccentBrush}" /><TextBlock Text="Recent file results" /></DockPanel>
+            </Button>
+            <Button Style="{StaticResource QuickRow}" CommandParameter="Schedules" ToolTip="Open Schedules">
+                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Core.Schedules.Count}" Foreground="{StaticResource AccentBrush}" /><TextBlock Text="Tasks and reminders" /></DockPanel>
+            </Button>
+            <Button Style="{StaticResource QuickRow}" CommandParameter="Memory" ToolTip="Open Memory">
+                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Core.MemoryGroups.Count}" Foreground="{StaticResource AccentBrush}" /><TextBlock Text="Memory categories" /></DockPanel>
+            </Button>
+        </StackPanel>
+    </Border>
+</UserControl>

@@ -1,0 +1,77 @@
+<UserControl x:Class="Omi.Desktop.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Omi.Desktop">
+    <!-- Home is the Core. The agent tasks live under Agents and the machine readings under System; neither is repeated here, so
+         the whole workspace goes to the Core, what state it is in, and how to talk to it. Approvals are raised in the approval
+         centre above the workspace, so they are never hidden by this layout. -->
+    <Grid Background="{StaticResource CoreWashBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- The Core is also the voice control: a click sends the same voice command the System voice panel sends. -->
+        <local:OmiCoreControl Grid.Row="0" Margin="16,8,16,0" MinHeight="220" MaxHeight="900"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 State="{Binding Center.CoreVisualState}" Reduced="{Binding ReducedMotion}" Paused="{Binding VisualsPaused}"
+                                 Command="{Binding Center.CoreActivateCommand}" ToolTip="{Binding Center.CoreHint}" AutomationProperties.Name="OMI core" />
+
+        <StackPanel Grid.Row="1" Margin="16,2,16,10" HorizontalAlignment="Center">
+            <!-- The runtime state badge (in the runtime's own colour) beside the voice rhythm. -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <Border Background="{StaticResource PanelBrush}" BorderThickness="1" CornerRadius="16" Padding="18,7" VerticalAlignment="Center">
+                    <Border.BorderBrush>
+                        <Binding Path="Center.CoreVisualState" Converter="{StaticResource CoreStateToBrush}" ConverterParameter="0.45" />
+                    </Border.BorderBrush>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="10" Height="10" Margin="0,0,10,0" VerticalAlignment="Center"
+                                 Fill="{Binding Center.CoreVisualState, Converter={StaticResource CoreStateToBrush}}" />
+                        <TextBlock Text="{Binding Center.CoreStateCaption}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                   FontWeight="Bold" Foreground="{Binding Center.CoreVisualState, Converter={StaticResource CoreStateToBrush}}" />
+                    </StackPanel>
+                </Border>
+                <local:VoiceWaveform Margin="12,0,0,0" State="{Binding Center.CoreVisualState}"
+                                     Reduced="{Binding ReducedMotion}" Paused="{Binding VisualsPaused}" />
+
+                <!-- Standby: voice is on and only the wake phrase is listened for. Lit while that is true. Clicking it turns voice on
+                     into standby, or (from standby) fully off for privacy; the runtime decides, this only asks. -->
+                <Button Margin="12,0,0,0" VerticalAlignment="Center" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                        Command="{Binding Center.ToggleStandbyCommand}" AutomationProperties.Name="Standby"
+                        ToolTip="Standby: OMI listens only for the wake phrase. Click to turn voice on or off."
+                        Visibility="{Binding Core.VoiceAvailable, Converter={StaticResource BoolToVisibility}}">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Frame" CornerRadius="4" Padding="10,4" BorderThickness="1" Opacity="0.7"
+                                    Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="Dot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{StaticResource DimBrush}" />
+                                    <TextBlock x:Name="Label" Text="STANDBY" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{StaticResource DimBrush}" />
+                                </StackPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Center.VoiceInStandby}" Value="True">
+                                    <Setter TargetName="Frame" Property="Opacity" Value="1" />
+                                    <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                    <Setter TargetName="Frame" Property="Background" Value="{StaticResource AccentWashBrush}" />
+                                    <Setter TargetName="Dot" Property="Fill" Value="{StaticResource AccentBrush}" />
+                                    <Setter TargetName="Label" Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                </DataTrigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Frame" Property="Opacity" Value="1" />
+                                    <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </StackPanel>
+
+            <!-- What a click on the Core does right now; it names only actions that are really wired. -->
+            <TextBlock Text="{Binding Center.CoreHint}" Style="{StaticResource Caption}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0" />
+
+            <local:RuntimeStateStrip Margin="0,8,0,0" />
+        </StackPanel>
+    </Grid>
+</UserControl>

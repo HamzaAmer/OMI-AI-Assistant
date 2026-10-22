@@ -1,16 +1,16 @@
-# ADR-0002 — JARVIS Core Architecture v1.0 Freeze
+# ADR-0002 — OMI Core Architecture v1.0 Freeze
 
 Status: **ACCEPTED — FROZEN**
 
 Date: 2026-10-09
 
-Reference: `docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md`
+Reference: `docs/rfc/RFC-0002-OMI-CORE-ARCHITECTURE.md`
 
 ## Why the Core Architecture is being frozen
 
-Phase 1 produced a consistent, reviewed definition of the JARVIS Core on top of the frozen Foundation Architecture v1.0. Two architecture reviews, an execution-attempt model decision and a final acceptance review resolved every Core-level question, and RFC-0002 carries no unresolved blocker. Core implementation design needs a stable baseline to conform to. Freezing it prevents silent drift while leaving implementation choices open.
+Phase 1 produced a consistent, reviewed definition of the OMI Core on top of the frozen Foundation Architecture v1.0. Two architecture reviews, an execution-attempt model decision and a final acceptance review resolved every Core-level question, and RFC-0002 carries no unresolved blocker. Core implementation design needs a stable baseline to conform to. Freezing it prevents silent drift while leaving implementation choices open.
 
-Frozen does not mean finished. JARVIS is not built; no application implementation has started. The freeze fixes Core semantics and vocabulary, not the system.
+Frozen does not mean finished. OMI is not built; no application implementation has started. The freeze fixes Core semantics and vocabulary, not the system.
 
 ## Decisions recorded
 

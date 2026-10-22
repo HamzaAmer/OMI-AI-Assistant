@@ -1,0 +1,450 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+
+    <!-- OMI command-center design tokens. Near-black surfaces, electric cyan/blue accent, violet only for Voice, restrained
+         semantic state colors, thin borders, small angular corners. Original; no borrowed HUD, logo or film assets.
+         Every color, size and spacing used by the window comes from here, never from a literal in a view. -->
+
+    <!-- Surfaces -->
+    <Color x:Key="BgColor">#05070A</Color>
+    <Color x:Key="PanelColor">#080B11</Color>
+    <Color x:Key="Panel2Color">#0C1018</Color>
+    <Color x:Key="HoverColor">#131924</Color>
+    <Color x:Key="LineColor">#1C2333</Color>
+    <Color x:Key="LineStrongColor">#24344A</Color>
+
+    <!-- Text -->
+    <Color x:Key="TextColor">#DFE2ED</Color>
+    <Color x:Key="DimColor">#849495</Color>
+
+    <!-- Accent: electric cyan, with a paler blue as the second voice. Violet is reserved for Voice. -->
+    <Color x:Key="AccentColor">#00F0FF</Color>
+    <Color x:Key="Accent2Color">#7BD0FF</Color>
+    <Color x:Key="AccentDimColor">#009AA3</Color>
+    <Color x:Key="VoiceColor">#D0BCFF</Color>
+
+    <!-- Status -->
+    <Color x:Key="OkColor">#3DDC97</Color>
+    <Color x:Key="WarnColor">#FFB300</Color>
+    <Color x:Key="DangerColor">#FF4D5A</Color>
+    <Color x:Key="OfflineColor">#4A5568</Color>
+    <Color x:Key="ThinkingColor">#4D7CFF</Color>
+    <Color x:Key="ExecutingColor">#00D8FF</Color>
+
+    <!-- Surfaces with a state meaning -->
+    <Color x:Key="WarnPanelColor">#1A1608</Color>
+    <Color x:Key="OkDeepColor">#1B7A55</Color>
+    <Color x:Key="OkEdgeColor">#27A877</Color>
+    <Color x:Key="DangerDeepColor">#3A1B24</Color>
+    <Color x:Key="DangerEdgeColor">#7A2D3D</Color>
+    <Color x:Key="OwnerBubbleColor">#12324A</Color>
+    <Color x:Key="OmiBubbleColor">#0E1722</Color>
+    <Color x:Key="ScrollThumbColor">#24465C</Color>
+    <Color x:Key="WashColor">#0E1A2440</Color>
+    <Color x:Key="ClearColor">#00000000</Color>
+
+    <!-- The faint tints a chip is filled with when it is lit. They are the accent colours blended into the panel colour. -->
+    <Color x:Key="AccentWashColor">#07262E</Color>
+    <Color x:Key="Accent2WashColor">#16232E</Color>
+    <Color x:Key="WarnWashColor">#261F0F</Color>
+
+    <SolidColorBrush x:Key="BgBrush" Color="{StaticResource BgColor}" />
+    <SolidColorBrush x:Key="PanelBrush" Color="{StaticResource PanelColor}" />
+    <SolidColorBrush x:Key="Panel2Brush" Color="{StaticResource Panel2Color}" />
+    <SolidColorBrush x:Key="HoverBrush" Color="{StaticResource HoverColor}" />
+    <SolidColorBrush x:Key="LineBrush" Color="{StaticResource LineColor}" />
+    <SolidColorBrush x:Key="LineStrongBrush" Color="{StaticResource LineStrongColor}" />
+    <SolidColorBrush x:Key="TextBrush" Color="{StaticResource TextColor}" />
+    <SolidColorBrush x:Key="DimBrush" Color="{StaticResource DimColor}" />
+    <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource AccentColor}" />
+    <SolidColorBrush x:Key="Accent2Brush" Color="{StaticResource Accent2Color}" />
+    <SolidColorBrush x:Key="AccentDimBrush" Color="{StaticResource AccentDimColor}" />
+    <SolidColorBrush x:Key="VoiceBrush" Color="{StaticResource VoiceColor}" />
+    <SolidColorBrush x:Key="OkBrush" Color="{StaticResource OkColor}" />
+    <SolidColorBrush x:Key="WarnBrush" Color="{StaticResource WarnColor}" />
+    <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}" />
+    <SolidColorBrush x:Key="OfflineBrush" Color="{StaticResource OfflineColor}" />
+    <SolidColorBrush x:Key="WarnPanelBrush" Color="{StaticResource WarnPanelColor}" />
+    <SolidColorBrush x:Key="OkDeepBrush" Color="{StaticResource OkDeepColor}" />
+    <SolidColorBrush x:Key="OkEdgeBrush" Color="{StaticResource OkEdgeColor}" />
+    <SolidColorBrush x:Key="DangerDeepBrush" Color="{StaticResource DangerDeepColor}" />
+    <SolidColorBrush x:Key="DangerEdgeBrush" Color="{StaticResource DangerEdgeColor}" />
+    <SolidColorBrush x:Key="OwnerBubbleBrush" Color="{StaticResource OwnerBubbleColor}" />
+    <SolidColorBrush x:Key="OmiBubbleBrush" Color="{StaticResource OmiBubbleColor}" />
+    <SolidColorBrush x:Key="ScrollThumbBrush" Color="{StaticResource ScrollThumbColor}" />
+    <SolidColorBrush x:Key="AccentWashBrush" Color="{StaticResource AccentWashColor}" />
+    <SolidColorBrush x:Key="Accent2WashBrush" Color="{StaticResource Accent2WashColor}" />
+    <SolidColorBrush x:Key="WarnWashBrush" Color="{StaticResource WarnWashColor}" />
+
+    <!-- Subtle top-down surface sheen and the faint cyan wash behind the core -->
+    <LinearGradientBrush x:Key="PanelSheenBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#0B0F17" Offset="0" />
+        <GradientStop Color="{StaticResource PanelColor}" Offset="1" />
+    </LinearGradientBrush>
+    <RadialGradientBrush x:Key="CoreWashBrush" Center="0.5,0.5" RadiusX="0.6" RadiusY="0.6">
+        <GradientStop Color="{StaticResource WashColor}" Offset="0" />
+        <GradientStop Color="{StaticResource ClearColor}" Offset="1" />
+    </RadialGradientBrush>
+
+    <!-- Typography. The design calls for Space Grotesk and JetBrains Mono; neither may be downloaded, so the closest
+         families already installed on the machine are used: Segoe UI Variable Display for the geometric sans and
+         Cascadia Mono for the developer mono. The hierarchy is identical, only the letterforms differ. -->
+    <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI, Tahoma</FontFamily>
+    <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI, Arial</FontFamily>
+    <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Courier New</FontFamily>
+    <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <sys:Boolean x:Key="TrueValue">True</sys:Boolean>
+    <sys:Double x:Key="FontSizeCaption">11</sys:Double>
+    <sys:Double x:Key="FontSizeBody">13</sys:Double>
+    <sys:Double x:Key="FontSizeTitle">15</sys:Double>
+    <sys:Double x:Key="FontSizeHero">24</sys:Double>
+
+    <!-- Geometry and spacing -->
+    <CornerRadius x:Key="PanelCorner">6</CornerRadius>
+    <CornerRadius x:Key="ChipCorner">4</CornerRadius>
+    <CornerRadius x:Key="BubbleCorner">10,10,10,2</CornerRadius>
+    <CornerRadius x:Key="OwnerBubbleCorner">10,10,2,10</CornerRadius>
+    <Thickness x:Key="BorderThin">1</Thickness>
+    <Thickness x:Key="PanelPadding">14</Thickness>
+    <Thickness x:Key="PanelGap">0,0,0,12</Thickness>
+
+    <!-- One restrained glow, used on a few static elements only (never on something that animates) -->
+    <DropShadowEffect x:Key="AccentGlow" Color="{StaticResource AccentColor}" BlurRadius="14" ShadowDepth="0" Opacity="0.45" />
+
+    <!-- The default text colour is set on the window, not here: a style that forced a colour on every TextBlock would
+         override the Foreground of the button that contains it. -->
+    <Style TargetType="TextBlock">
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="Caption" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="SectionTitle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+        <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+
+    <!-- A quieter heading for the third-level sections, as in the design. -->
+    <Style x:Key="SubHeader" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+        <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+
+    <!-- A card inside a panel: the small dark surface the design uses for every reading and every row. -->
+    <Style x:Key="Card" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource Panel2Brush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="{StaticResource BorderThin}" />
+        <Setter Property="CornerRadius" Value="{StaticResource ChipCorner}" />
+        <Setter Property="Padding" Value="10,8" />
+    </Style>
+
+    <!-- A runtime state indicator: a small pill. It is only ever an indicator; it cannot be clicked to spoof a state. -->
+    <Style x:Key="StatePill" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="{StaticResource BorderThin}" />
+        <Setter Property="CornerRadius" Value="{StaticResource ChipCorner}" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="Margin" Value="0,0,8,0" />
+        <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="EmptyText" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+        <Setter Property="FontStyle" Value="Italic" />
+        <Setter Property="Margin" Value="0,2,0,0" />
+    </Style>
+
+    <Style x:Key="FlatButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+        <Setter Property="Background" Value="{StaticResource HoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="{StaticResource BorderThin}" />
+        <Setter Property="Padding" Value="14,7" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Frame" CornerRadius="{StaticResource ChipCorner}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Frame" Property="Opacity" Value="0.4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- The one loud button in the design: a solid cyan block with dark text on it. -->
+    <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+        <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource BgBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style x:Key="ApproveButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+        <Setter Property="Background" Value="{StaticResource OkDeepBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource OkEdgeBrush}" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinWidth" Value="96" />
+    </Style>
+
+    <Style x:Key="DenyButton" TargetType="Button" BasedOn="{StaticResource FlatButton}">
+        <Setter Property="Background" Value="{StaticResource DangerDeepBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource DangerEdgeBrush}" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="MinWidth" Value="96" />
+    </Style>
+
+    <Style x:Key="LinkButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="6,2" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <TextBlock x:Name="Label" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontSize="{TemplateBinding FontSize}" Margin="{TemplateBinding Padding}" />
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Label" Property="TextDecorations" Value="Underline" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Label" Property="TextDecorations" Value="Underline" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="IconButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="Width" Value="38" />
+        <Setter Property="Height" Value="38" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Frame" CornerRadius="{StaticResource ChipCorner}" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{StaticResource Panel2Brush}" />
+                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.35" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A voice-colored icon button (violet is only ever Voice) -->
+    <Style x:Key="VoiceIconButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
+        <Setter Property="Foreground" Value="{StaticResource VoiceBrush}" />
+    </Style>
+
+    <!-- A left-rail destination: icon over a small label; Tag carries "is selected" -->
+    <Style x:Key="RailButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource DimBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Height" Value="62" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid Background="{TemplateBinding Background}">
+                        <Border x:Name="Marker" Width="2" HorizontalAlignment="Left" Background="{StaticResource AccentBrush}" Visibility="Collapsed" />
+                        <Border x:Name="Frame" BorderBrush="Transparent" BorderThickness="1" Margin="4,2">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Background" Value="{StaticResource Panel2Brush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="Tag" Value="{StaticResource TrueValue}">
+                            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Background" Value="{StaticResource Panel2Brush}" />
+                            <Setter TargetName="Marker" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A thin status chip in the top bar -->
+    <Style x:Key="StatusChip" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="{StaticResource BorderThin}" />
+        <Setter Property="CornerRadius" Value="{StaticResource ChipCorner}" />
+        <Setter Property="Padding" Value="9,4" />
+        <Setter Property="Margin" Value="0,0,8,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- The thin rounded meter the design uses for every load reading. -->
+    <Style x:Key="ThinProgress" TargetType="ProgressBar">
+        <Setter Property="Height" Value="6" />
+        <Setter Property="Minimum" Value="0" />
+        <Setter Property="Maximum" Value="100" />
+        <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+        <Setter Property="Background" Value="{StaticResource HoverBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="3" ClipToBounds="True">
+                        <Grid>
+                            <Rectangle x:Name="PART_Track" />
+                            <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="3" />
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="PlainItem" TargetType="ListBoxItem">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <ContentPresenter />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="Panel" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="{StaticResource BorderThin}" />
+        <Setter Property="CornerRadius" Value="{StaticResource PanelCorner}" />
+        <Setter Property="Padding" Value="{StaticResource PanelPadding}" />
+        <Setter Property="Margin" Value="{StaticResource PanelGap}" />
+    </Style>
+
+    <Style TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+        <Setter Property="Margin" Value="0,4" />
+    </Style>
+
+    <Style x:Key="SearchBox" TargetType="TextBox">
+        <Setter Property="Background" Value="{StaticResource BgBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+        <Setter Property="CaretBrush" Value="{StaticResource AccentBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+        <Setter Property="BorderThickness" Value="{StaticResource BorderThin}" />
+        <Setter Property="Padding" Value="8,5" />
+    </Style>
+
+    <!-- Thin dark scrollbars that match the shell (the default light ones break the look). -->
+    <Style TargetType="ScrollBar">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Width" Value="10" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid Background="Transparent">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border Background="{StaticResource ScrollThumbBrush}" CornerRadius="{StaticResource ChipCorner}" Margin="2" />
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Orientation" Value="Horizontal">
+                <Setter Property="Width" Value="Auto" />
+                <Setter Property="Height" Value="10" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Grid Background="Transparent">
+                                <Track x:Name="PART_Track" IsDirectionReversed="False">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="ScrollBar.PageLeftCommand" Opacity="0" Focusable="False" />
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="ScrollBar.PageRightCommand" Opacity="0" Focusable="False" />
+                                    </Track.IncreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb>
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Border Background="{StaticResource ScrollThumbBrush}" CornerRadius="{StaticResource ChipCorner}" Margin="2" />
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                </Track>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>

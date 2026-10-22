@@ -1,0 +1,25 @@
+<UserControl x:Class="Omi.Desktop.ResultHost"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- The conversation history: every command (typed, spoken or from Telegram) with its progress, approvals, files and reply. Collapsible, never removed. -->
+    <Border Style="{StaticResource Panel}" Padding="0" Margin="16,0,16,8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="14,8,8,0">
+                <Button DockPanel.Dock="Right" Content="&#xE70D;" Style="{StaticResource IconButton}" Width="28" Height="28" FontSize="12" ToolTip="Hide the conversation"
+                        AutomationProperties.Name="Hide the conversation" Command="{Binding Center.ToggleChatCommand}" />
+                <TextBlock Text="CONVERSATION" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0" />
+            </DockPanel>
+            <ListBox x:Name="ConversationList" Grid.Row="1" ItemsSource="{Binding Core.Conversation}" ItemTemplate="{StaticResource CommandItem}"
+                     ItemContainerStyle="{StaticResource PlainItem}" Background="Transparent" BorderThickness="0" Padding="16,10,16,4"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.ScrollUnit="Pixel" SelectionMode="Single" Focusable="False" />
+            <TextBlock Grid.Row="1" Text="Nothing yet. Type or speak a command below, in English or Arabic." Style="{StaticResource EmptyText}"
+                       Margin="16,12" IsHitTestVisible="False"
+                       Visibility="{Binding Core.Conversation.Count, Converter={StaticResource PresentToVisibility}, ConverterParameter=invert}" />
+        </Grid>
+    </Border>
+</UserControl>

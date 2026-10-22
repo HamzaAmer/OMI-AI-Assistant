@@ -1,0 +1,112 @@
+<UserControl x:Class="Omi.Desktop.RuntimeStateStrip"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <!-- The indicator for one runtime state. It is a Border, not a Button: a state cannot be spoofed by clicking.
+             Tag carries "this is the current state"; the ink follows the runtime's own colour. -->
+        <Style x:Key="Indicator" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+            <Setter Property="Opacity" Value="0.6" />
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="{StaticResource TrueValue}">
+                    <Setter Property="Opacity" Value="1" />
+                    <Setter Property="BorderBrush">
+                        <Setter.Value>
+                            <MultiBinding Converter="{StaticResource ActiveStateInk}">
+                                <Binding Path="DataContext.Center.CoreVisualState" RelativeSource="{RelativeSource Self}" />
+                                <Binding Path="Tag" RelativeSource="{RelativeSource Self}" />
+                            </MultiBinding>
+                        </Setter.Value>
+                    </Setter>
+                    <Setter Property="Background">
+                        <Setter.Value>
+                            <MultiBinding Converter="{StaticResource ActiveStateInk}" ConverterParameter="0.14">
+                                <Binding Path="DataContext.Center.CoreVisualState" RelativeSource="{RelativeSource Self}" />
+                                <Binding Path="Tag" RelativeSource="{RelativeSource Self}" />
+                            </MultiBinding>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="IndicatorLabel" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground">
+                <Setter.Value>
+                    <MultiBinding Converter="{StaticResource ActiveStateInk}">
+                        <Binding Path="Center.CoreVisualState" />
+                        <Binding Path="Tag" RelativeSource="{RelativeSource AncestorType=Border}" />
+                    </MultiBinding>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="IndicatorDot" TargetType="Ellipse">
+            <Setter Property="Width" Value="6" />
+            <Setter Property="Height" Value="6" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <!-- The strip only reports: the runtime decides which state is current, and only that one is lit. -->
+    <WrapPanel HorizontalAlignment="Center">
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsIdle}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="IDLE" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsListening}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="LISTEN" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsThinking}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="THINK" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsExecuting}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="EXEC" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsSpeaking}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="SPEAK" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsApproval}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="APPROVAL" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsError}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="ERROR" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Indicator}" Tag="{Binding Center.CoreIsOffline}">
+            <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource IndicatorDot}" Fill="{StaticResource DimBrush}" />
+                <TextBlock Style="{StaticResource IndicatorLabel}" Text="OFFLINE" />
+            </StackPanel>
+        </Border>
+    </WrapPanel>
+</UserControl>

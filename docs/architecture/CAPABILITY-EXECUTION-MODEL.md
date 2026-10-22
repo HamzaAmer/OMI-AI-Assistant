@@ -84,7 +84,7 @@ Emergency path: Capability Runtime → Emergency Control Capability
                   → Emergency Adapter → External System Emergency Interface
 ```
 
-This applies only if such an interface actually exists. None is assumed for Gold Dash. If no sanctioned emergency control mechanism exists, JARVIS honestly reports loss of control rather than bypassing the architecture. Emergency-control attempts are audited (AUDIT-MODEL.md).
+This applies only if such an interface actually exists. None is assumed for Gold Dash. If no sanctioned emergency control mechanism exists, OMI honestly reports loss of control rather than bypassing the architecture. Emergency-control attempts are audited (AUDIT-MODEL.md).
 
 ## Non-Goals
 

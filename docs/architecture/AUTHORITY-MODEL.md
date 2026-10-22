@@ -75,11 +75,11 @@ Authority is also re-evaluated when:
 
 These are working architectural terms, not a final risk engine.
 
-**External Side Effect.** An action that changes state outside the reasoning component, or changes durable/shared JARVIS state in a meaningful way. Examples: sending a message, executing a trade, modifying a file, changing a calendar event, publishing content, changing a system setting.
+**External Side Effect.** An action that changes state outside the reasoning component, or changes durable/shared OMI state in a meaningful way. Examples: sending a message, executing a trade, modifying a file, changing a calendar event, publishing content, changing a system setting.
 
 **Significant Action.** An action whose failure, misuse or unintended execution could materially affect: money, external communication, durable user data, security, accounts, devices, public state, production systems, or important workflows.
 
-**Irreversible Action.** An action for which JARVIS cannot reliably restore the previous state using a known controlled recovery mechanism. "An API has an undo button" does not automatically make an action architecturally reversible.
+**Irreversible Action.** An action for which OMI cannot reliably restore the previous state using a known controlled recovery mechanism. "An API has an undo button" does not automatically make an action architecturally reversible.
 
 **Stronger Authority.** A more restrictive authorization requirement. It MAY involve: narrower scope, explicit user approval, shorter expiry, stronger identity verification, stricter limits, additional validation, enhanced audit, dual-condition policy. The approval UI and risk scoring are not designed yet.
 

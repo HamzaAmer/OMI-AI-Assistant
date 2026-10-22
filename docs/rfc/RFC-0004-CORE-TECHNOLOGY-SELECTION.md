@@ -1,4 +1,4 @@
-# RFC-0004: JARVIS Core Technology Selection
+# RFC-0004: OMI Core Technology Selection
 
 Status: **ACCEPTED — FROZEN**
 
@@ -7,7 +7,7 @@ Status: **ACCEPTED — FROZEN**
 - **Core Technology Selection version:** 1.0
 - **Acceptance date:** 2026-10-09
 - **Status:** FROZEN
-- **Scope:** the primary implementation language and runtime of the JARVIS Core
+- **Scope:** the primary implementation language and runtime of the OMI Core
 - **Architect decision:** **C# 14 on .NET 10 LTS** (target framework family `net10.0`). Preview language features are **not allowed**. The Core remains dependency-light and architecture-neutral.
 - **Decision record:** `docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md`
 - **Second choice:** Rust 1.99 stable.
@@ -22,7 +22,7 @@ Status: **ACCEPTED — FROZEN**
 3. Strong testing and tooling ecosystem.
 4. Excellent Windows development and tooling fit.
 5. Better development velocity and lower cognitive cost than Rust for this Core.
-6. Future Python Agents remain practical because Agents integrate through language-neutral JARVIS contracts rather than depending directly on the Core library.
+6. Future Python Agents remain practical because Agents integrate through language-neutral OMI contracts rather than depending directly on the Core library.
 
 ### Statements of record
 
@@ -30,11 +30,11 @@ Status: **ACCEPTED — FROZEN**
 - Python remains a strong future Agent/AI language but is not selected for the canonical Core.
 - TypeScript on Node.js is not selected for the Core.
 - Performance was not a primary driver, because the Core is primarily deterministic domain logic.
-- This decision does not require the whole JARVIS platform, its services or its Agents to use C#.
+- This decision does not require the whole OMI platform, its services or its Agents to use C#.
 
 ## Evaluation
 
-This RFC evaluated candidate implementation languages/runtimes for the JARVIS **Core only**, against the frozen Foundation Architecture v1.0 (RFC-0001), Core Architecture v1.0 (RFC-0002) and Core Implementation Design v1.0 (RFC-0003). The evaluation produced a recommendation, which the lead architect accepted. No code was written, no dependency was installed and no prototype was built to produce the evaluation.
+This RFC evaluated candidate implementation languages/runtimes for the OMI **Core only**, against the frozen Foundation Architecture v1.0 (RFC-0001), Core Architecture v1.0 (RFC-0002) and Core Implementation Design v1.0 (RFC-0003). The evaluation produced a recommendation, which the lead architect accepted. No code was written, no dependency was installed and no prototype was built to produce the evaluation.
 
 ## 1. Decision Context
 
@@ -45,7 +45,7 @@ RFC-0003 deferred technology selection to Phase 1C and defined the gates a langu
 3. Rust 1.99 stable
 4. C# on .NET 10 LTS
 
-Scope is the **Core**: six pure, deterministic, infrastructure-free domain modules, starting with Slice 1 (lifecycle semantics and their tests). It is *not* the whole future JARVIS system. Agents, the Intelligence Layer, services, infrastructure and interfaces may use other languages (see §8). Choosing the Core language does not choose the language of anything else.
+Scope is the **Core**: six pure, deterministic, infrastructure-free domain modules, starting with Slice 1 (lifecycle semantics and their tests). It is *not* the whole future OMI system. Agents, the Intelligence Layer, services, infrastructure and interfaces may use other languages (see §8). Choosing the Core language does not choose the language of anything else.
 
 Evaluation method and its limits:
 
@@ -228,7 +228,7 @@ Notes: a build-system-level boundary (Rust crates; .NET projects/assemblies) tur
 
 ### 8.2 What a non-Python Core costs
 
-If the application layer is written in the same language as Core, Python Agents talk to it across the contract boundary (a network or process boundary through a serialization format that is yet to be chosen). The costs of a polyglot JARVIS are:
+If the application layer is written in the same language as Core, Python Agents talk to it across the contract boundary (a network or process boundary through a serialization format that is yet to be chosen). The costs of a polyglot OMI are:
 
 - two toolchains, two dependency ecosystems, two CI pipelines and two sets of security patching;
 - contract definitions that must be kept identical on both sides (mitigated by generating both sides from one language-neutral contract definition — a decision for a later RFC);

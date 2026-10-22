@@ -1,4 +1,4 @@
-# RFC-0003: JARVIS Core Implementation Design
+# RFC-0003: OMI Core Implementation Design
 
 Status: **ACCEPTED — FROZEN**
 
@@ -7,14 +7,14 @@ Status: **ACCEPTED — FROZEN**
 - **Core Implementation Design version:** 1.0
 - **Acceptance date:** 2026-10-09
 - **Status:** FROZEN
-- **Scope:** JARVIS Core Implementation Design (this RFC, `CORE-IMPLEMENTATION-DESIGN.md`, `CORE-PORTS.md` and `CORE-TEST-STRATEGY.md`)
+- **Scope:** OMI Core Implementation Design (this RFC, `CORE-IMPLEMENTATION-DESIGN.md`, `CORE-PORTS.md` and `CORE-TEST-STRATEGY.md`)
 - **Decision record:** `docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md`; accepted file hashes: `docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md`.
 - **Change rule:** future changes to frozen Core Implementation Design decisions require a new RFC or an explicit superseding design decision. Implementation and technology selection must conform to the frozen baseline and may not silently change it.
 - **Acceptance Criteria section:** the "Acceptance Criteria" sections in this RFC and in the design documents are retained as the historical record of the review; they are satisfied by this acceptance.
 
 ## Overview
 
-This RFC defines an implementation-neutral design for the JARVIS Core before any technology is selected or code is written. It builds on Core Architecture v1.0 (RFC-0002, ADR-0002, git tag `core-architecture-v1.0`) and Foundation Architecture v1.0 (RFC-0001, ADR-0001, git tag `foundation-v1.0`), both frozen, which take precedence. Detail lives in `docs/design/CORE-IMPLEMENTATION-DESIGN.md`, `docs/design/CORE-PORTS.md` and `docs/design/CORE-TEST-STRATEGY.md`; terminology follows `GLOSSARY.md`.
+This RFC defines an implementation-neutral design for the OMI Core before any technology is selected or code is written. It builds on Core Architecture v1.0 (RFC-0002, ADR-0002, git tag `core-architecture-v1.0`) and Foundation Architecture v1.0 (RFC-0001, ADR-0001, git tag `foundation-v1.0`), both frozen, which take precedence. Detail lives in `docs/design/CORE-IMPLEMENTATION-DESIGN.md`, `docs/design/CORE-PORTS.md` and `docs/design/CORE-TEST-STRATEGY.md`; terminology follows `GLOSSARY.md`.
 
 ## 1. Summary
 

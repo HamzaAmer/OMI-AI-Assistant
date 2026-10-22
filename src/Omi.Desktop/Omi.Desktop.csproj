@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <RootNamespace>Omi.Desktop</RootNamespace>
+    <AssemblyName>Omi.Desktop</AssemblyName>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>Assets\omi.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\omi.ico" />
+    <Resource Include="Assets\omi-tray.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Omi.Shell\Omi.Shell.csproj" />
+    <ProjectReference Include="..\Omi.RuntimeHost\Omi.RuntimeHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Omi.Brain\Omi.Brain.csproj" />
+    <ProjectReference Include="..\Omi.Infrastructure\Omi.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <!-- The runtime host is a separate process; it is copied next to the Desktop so the Desktop can start it when none is running. -->
+  <Target Name="CopyRuntimeHost" AfterTargets="Build">
+    <ItemGroup>
+      <RuntimeHostFiles Include="$(MSBuildProjectDirectory)\..\Omi.RuntimeHost\bin\$(Configuration)\$(TargetFramework)\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RuntimeHostFiles)" DestinationFolder="$(OutDir)%(RecursiveDir)" SkipUnchangedFiles="true" ContinueOnError="true" />
+  </Target>
+
+</Project>

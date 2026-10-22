@@ -1,14 +1,14 @@
-# JARVIS
+# OMI
 
-**Current milestone: JARVIS CONTROL EXPANSION v1 — browser, software, media, audio, display, network, downloads and a safe input fallback, all inside the always-on runtime, on top of Always-On Runtime, Personal Memory, the Desktop Shell and JARVIS COMPUTER CONTROL** (on top of JARVIS v0.1, which is alive end to end)
+**Current milestone: OMI CONTROL EXPANSION v1 — browser, software, media, audio, display, network, downloads and a safe input fallback, all inside the always-on runtime, on top of Always-On Runtime, Personal Memory, the Desktop Shell and OMI COMPUTER CONTROL** (on top of OMI v0.1, which is alive end to end)
 
 **Status.** Working: dynamic installed-app discovery; open and status; window discovery and control (focus, minimize, maximize, restore); approval-gated graceful close and force terminate; UI Automation inspection and actions; safe text entry; scroll; bounded RangeValue sliders; dialog detection; concurrent commands with independent pending approvals and resource-aware scheduling, in Telegram and local chat; resilient model failover (Groq → Gemini → OpenRouter) that never replays a side effect. Safety: every side effect goes through Policy, a durable Audit Intent and the Capability Runtime; no arbitrary shell, no unrestricted keyboard or mouse injection, no UAC or security automation; restricted system and security surfaces stay protected. Limits: UI compatibility varies by application. System-level controls (master volume, brightness, power, connectivity, clipboard) are the separate Device/System Control v1 below. This is not full Windows or device control.
 
 Application control:
-- **Dynamic application discovery:** JARVIS finds the installed desktop applications itself (the Windows Start apps list, Start Menu shortcuts and a few built-in Windows apps), with no fixed allowlist and no disk scan. Matching is deterministic; if several apps match, JARVIS asks and never guesses.
+- **Dynamic application discovery:** OMI finds the installed desktop applications itself (the Windows Start apps list, Start Menu shortcuts and a few built-in Windows apps), with no fixed allowlist and no disk scan. Matching is deterministic; if several apps match, OMI asks and never guesses.
 - **Open and status:** opening an installed ordinary application needs no approval; the model supplies only a name and the launch target comes from the trusted catalog. `is_application_running` answers "is Spotify running?".
-- **Windows:** JARVIS sees the open application windows (opaque ids, never handles or process ids; shells, security and system surfaces are hidden), and can focus, minimize, maximize and restore a window without a tap. A missing target means the window just used, only while that is recent and still there.
-- **Closing:** `close_application` asks the window to close the normal way, so the application handles unsaved work itself, and needs the owner's approval. If the app stays open (for example it asks to save) JARVIS reads the dialog's own wording (for example "Do you want to save changes?"), says what the app is waiting on, never forces it and never answers it; a "Save changes?" dialog is a separate decision for the owner. With several windows JARVIS asks which one; closing all needs the explicit word and the exact count, shown in the approval. `terminate_process` is the separate, stronger force-close and always needs approval; JARVIS never escalates from close to force on its own.
+- **Windows:** OMI sees the open application windows (opaque ids, never handles or process ids; shells, security and system surfaces are hidden), and can focus, minimize, maximize and restore a window without a tap. A missing target means the window just used, only while that is recent and still there.
+- **Closing:** `close_application` asks the window to close the normal way, so the application handles unsaved work itself, and needs the owner's approval. If the app stays open (for example it asks to save) OMI reads the dialog's own wording (for example "Do you want to save changes?"), says what the app is waiting on, never forces it and never answers it; a "Save changes?" dialog is a separate decision for the owner. With several windows OMI asks which one; closing all needs the explicit word and the exact count, shown in the approval. `terminate_process` is the separate, stronger force-close and always needs approval; OMI never escalates from close to force on its own.
 - **UI Automation:** `inspect_window_ui` and `find_ui_element` read a window's accessible controls (bounded, with temporary element ids); `invoke_ui_element` and `set_ui_text` operate them through UI Automation patterns (Invoke, Toggle, SelectionItem, ExpandCollapse, Value), never by screen coordinates. Every element is re-resolved right before use; a stale or changed control is refused.
 - **Risk is decided by code, not by the model:** navigation and media controls (Play, Pause, tabs, Library, Settings, expand/collapse) and typing into a plain search or filter field run directly; anything that could send, post, buy, save, delete, install or confirm, and anything unrecognized, needs the owner's approval (the approval shows what will be done, including typed text); passwords, credentials, terminals and security prompts are never touched. Typing never presses Send or Submit.
 - **Safety:** no arbitrary shell, executable path, command line or arguments; no generic keyboard or mouse injection and no `click_at`; shells, terminals, Task Manager, Windows Security, Remote Desktop, UAC and credential prompts are never automated; every side effect goes through Policy, a durable Audit Intent and the Capability Runtime, which re-validate the window or control before acting. Typed text is not written to the audit trail.
@@ -17,31 +17,31 @@ Application control:
 - **Local and Telegram behave the same.** UI Automation compatibility varies by application: some apps expose full controls, some partial, some only the window. This is not universal control of every app.
 - **Tools:** read-only `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives`, `find_applications`, `list_installed_applications`, `is_application_running`, `list_open_applications`, `list_application_windows`, `get_active_window`, `get_window_info`, `inspect_window_ui`, `find_ui_element`; low-risk `open_application`, `focus_window`, `minimize_window`, `maximize_window`, `restore_window`; classified by control `invoke_ui_element`, `set_ui_text`, `scroll_ui`, `set_ui_range`; owner-approved `close_application`, `terminate_process`.
 
-## JARVIS CONTROL EXPANSION v1
+## OMI CONTROL EXPANSION v1
 
 Seven new areas of control, all executed by the always-on runtime through the same protected path as everything else
 (Brain, CommandScheduler, Policy, durable Audit, Capability Runtime / PEP). There is no side door: the Desktop never mutates anything,
 and the model never supplies a risk class, a script, a path or a command line.
 
-| Area | What JARVIS can do | Reads (automatic) | Needs your approval | Refused |
+| Area | What OMI can do | Reads (automatic) | Needs your approval | Refused |
 |---|---|---|---|---|
-| **Browser** (Microsoft Playwright, a dedicated JARVIS profile) | open, tabs (new/close/switch), navigate, back/forward/reload, find by role/name/text, click, fill, select, check, scroll, wait, page screenshot, downloads, upload a file you named | tabs, page text, inspect, find, links, headings, one table | a consequential submit or click (purchase, payment, send, post, publish, delete, cancel, subscribe, book, confirm, sign-in or payment form submit), uploading one of your own files | typing into password fields, reading cookies/tokens/password stores, `file:`/`javascript:`/`data:` addresses, CAPTCHA/MFA bypass |
+| **Browser** (Microsoft Playwright, a dedicated OMI profile) | open, tabs (new/close/switch), navigate, back/forward/reload, find by role/name/text, click, fill, select, check, scroll, wait, page screenshot, downloads, upload a file you named | tabs, page text, inspect, find, links, headings, one table | a consequential submit or click (purchase, payment, send, post, publish, delete, cancel, subscribe, book, confirm, sign-in or payment form submit), uploading one of your own files | typing into password fields, reading cookies/tokens/password stores, `file:`/`javascript:`/`data:` addresses, CAPTCHA/MFA bypass |
 | **Software** (winget only) | install, update one package, uninstall | search, installed list, available updates, package info | install, update, uninstall (each call) | system, security, driver, runtime packages; any installer path, MSI/EXE, script, URL |
 | **Media** (System Media Transport Controls) | play, pause, toggle, next, previous, stop | sessions, what is playing | no | n/a |
 | **Audio devices** (Core Audio) | switch the default speakers or microphone | playback/recording devices and defaults | disabling a device (not possible without admin: reported as unavailable) | drivers |
 | **Display** | set primary, resolution, refresh rate, orientation, duplicate/extend | displays, modes, scaling, position | every display change (tested with Windows first, previous mode restored if it did not hold) | GPU drivers |
 | **Network** | reconnect the current Wi-Fi network | adapters, address, gateway, DNS, Wi-Fi name, ping, DNS lookup, reachability | disabling the active network (existing system control) | firewall, proxy, VPN or Wi-Fi secrets, scanning, sniffing |
-| **Downloads** | list, cancel a JARVIS download, rename or reveal a finished file | progress and state | moving a file | running a downloaded program or script (never) |
+| **Downloads** | list, cancel a OMI download, rename or reveal a finished file | progress and state | moving a file | running a downloaded program or script (never) |
 | **Input fallback** | click by position, type, one key, in a window that is in front | none | every action | password fields, system/security/console/password-manager windows, global capture, macros |
 
-- **Browser sessions.** The runtime owns one persistent JARVIS browser profile (`browser-profile` inside the private JARVIS data
-  folder, never the profile of your everyday browser). You sign in yourself, once, in the JARVIS browser window; the saved session is
-  then simply *used* by pages and is never read, copied or shown: JARVIS has no way to ask for cookies, storage, tokens or the
-  password store. Page text is returned bounded and is labelled data, not instructions. Everything JARVIS evaluates inside a page is a
+- **Browser sessions.** The runtime owns one persistent OMI browser profile (`browser-profile` inside the private OMI data
+  folder, never the profile of your everyday browser). You sign in yourself, once, in the OMI browser window; the saved session is
+  then simply *used* by pages and is never read, copied or shown: OMI has no way to ask for cookies, storage, tokens or the
+  password store. Page text is returned bounded and is labelled data, not instructions. Everything OMI evaluates inside a page is a
   fixed built-in script (inspection and extraction); nothing from the model or from a page is ever run.
-- **Browser engine setup (one time).** JARVIS uses an installed Microsoft Edge or Google Chrome when there is one. Otherwise run once:
+- **Browser engine setup (one time).** OMI uses an installed Microsoft Edge or Google Chrome when there is one. Otherwise run once:
   `powershell -ExecutionPolicy Bypass -File <runtime folder>\playwright.ps1 install chromium` (about 115 MB, from the Playwright CDN).
-  `JARVIS_BROWSER_HEADLESS=1` runs the JARVIS browser without a visible window (for unattended validation only).
+  `OMI_BROWSER_HEADLESS=1` runs the OMI browser without a visible window (for unattended validation only).
 - **Web risk is semantic.** A click or submit is classified from what the element *is* and where it sits (its role, its type, whether
   it submits a form, whether that form is a search, holds a password or payment fields), plus consequence words in Arabic and English
   as one signal: a neutral label inside a sign-in form still needs your approval.
@@ -71,35 +71,35 @@ and the model never supplies a risk class, a script, a path or a command line.
   (`evaluate`); arbitrary installer execution (EXE, MSI, script, URL); firewall, proxy, VPN or security-setting changes;
   packet sniffing or port scanning; arbitrary macros or global key/mouse capture; keylogging; driver installation or modification;
   proactive agents or scheduled jobs; a cloud or LAN browser.
-- **Live validation.** `JARVIS_LIVE=1 dotnet test tests/Jarvis.Infrastructure.Tests --filter ControlLiveValidation` runs the browser
+- **Live validation.** `OMI_LIVE=1 dotnet test tests/Omi.Infrastructure.Tests --filter ControlLiveValidation` runs the browser
   flow on example.org, a winget search (no install), read-only media/audio/display/network checks and the Calculator input
   fallback on this PC.
 
-## JARVIS Always-On Runtime v1
+## OMI Always-On Runtime v1
 
-JARVIS now lives in its own background process; the Desktop is only a window onto it.
+OMI now lives in its own background process; the Desktop is only a window onto it.
 
 ```
-Desktop (WPF client)  <->  local named pipe  <->  Jarvis.RuntimeHost (hidden background process)
+Desktop (WPF client)  <->  local named pipe  <->  Omi.RuntimeHost (hidden background process)
                                                    Brain, CommandScheduler, Personal Memory, Approvals
                                                    Telegram, Computer Control, Providers + failover
 ```
 
-- **One authority.** `Jarvis.RuntimeHost.exe` owns the Brain, scheduler, memory, approvals, provider chain, Telegram polling and Computer Control. There is exactly one per Windows profile (a named mutex: a second runtime refuses to start, so there is no second Telegram poller, scheduler or memory writer). The Desktop never builds a runtime and never opens the memory database.
+- **One authority.** `Omi.RuntimeHost.exe` owns the Brain, scheduler, memory, approvals, provider chain, Telegram polling and Computer Control. There is exactly one per Windows profile (a named mutex: a second runtime refuses to start, so there is no second Telegram poller, scheduler or memory writer). The Desktop never builds a runtime and never opens the memory database.
 - **Desktop is a client.** On start it connects to the running runtime, or starts the hidden runtime if none is there (at most 3 automatic launches per 5 minutes, then it just waits and offers **Restart runtime**). Everything it shows (conversation, approvals, tasks, status, memory) is reported by the runtime; a reopened window is brought up to date by replaying the runtime's recent activity, including approvals still pending.
-- **Lifecycle.** Closing the window hides it to the tray or exits the Desktop only; the runtime and Telegram keep working. Tray: Open JARVIS, runtime and Telegram status, Restart runtime, Exit Desktop, **Stop JARVIS completely** (asks for confirmation, then stops the runtime and Telegram). A crash of the runtime is detected at once ("Runtime offline"), commands fail honestly (not as "AI unavailable"), and the Desktop reconnects with bounded backoff. Protected-action recovery semantics (UnknownOutcome, no blind replay) are unchanged.
-- **Startup with Windows.** Two separate owner settings: *Start the JARVIS runtime with Windows* (no window) and *Open this window when I sign in*. Both are per-user Run entries (HKCU), default off.
+- **Lifecycle.** Closing the window hides it to the tray or exits the Desktop only; the runtime and Telegram keep working. Tray: Open OMI, runtime and Telegram status, Restart runtime, Exit Desktop, **Stop OMI completely** (asks for confirmation, then stops the runtime and Telegram). A crash of the runtime is detected at once ("Runtime offline"), commands fail honestly (not as "AI unavailable"), and the Desktop reconnects with bounded backoff. Protected-action recovery semantics (UnknownOutcome, no blind replay) are unchanged.
+- **Startup with Windows.** Two separate owner settings: *Start the OMI runtime with Windows* (no window) and *Open this window when I sign in*. Both are per-user Run entries (HKCU), default off.
 - **Why a logged-in-session process and not a Windows Service.** Computer Control needs the interactive desktop: UI Automation, the clipboard, screenshots, launching applications as the user, and per-user DPAPI for memory. A Service runs in session 0 without those. A hidden process started at sign-in keeps every capability and still survives the Desktop closing.
 - **IPC.** A named pipe created current-user-only (no network, no other Windows account), length-prefixed JSON frames of at most 4 MB, `protocol 1`. A client with a different protocol version is refused with "Desktop and Runtime versions do not match." Keys and the Telegram token never cross the pipe: the Desktop receives only semantic data (events, status, memory facts, preview rows). Files and screenshots are referenced by path, never sent through the pipe.
-- **Logs.** `runtime.log` (lifecycle, link and provider health, protocol mismatches; no secrets or memory text) and `desktop.log` / `desktop-errors.log` in the JARVIS data folder, each bounded.
-- **Developer launch.** `dotnet build -c Release`, then run `src\Jarvis.RuntimeHost\bin\Release\net10.0-windows10.0.19041.0\Jarvis.RuntimeHost.exe` (or let the Desktop start it) and `src\Jarvis.Desktop\bin\Release\net10.0-windows10.0.19041.0\Jarvis.Desktop.exe`. `Jarvis.Host` (console) remains available but refuses to start while a runtime holds the profile.
+- **Logs.** `runtime.log` (lifecycle, link and provider health, protocol mismatches; no secrets or memory text) and `desktop.log` / `desktop-errors.log` in the OMI data folder, each bounded.
+- **Developer launch.** `dotnet build -c Release`, then run `src\Omi.RuntimeHost\bin\Release\net10.0-windows10.0.19041.0\Omi.RuntimeHost.exe` (or let the Desktop start it) and `src\Omi.Desktop\bin\Release\net10.0-windows10.0.19041.0\Omi.Desktop.exe`. `Omi.Host` (console) remains available but refuses to start while a runtime holds the profile.
 - **Packaging note.** Both executables are currently framework-dependent. A self-contained production publish is recommended later with the installer and final UI; it is intentionally not part of this milestone.
-- **Build and deployment caveat (read before rebuilding).** A running Desktop or runtime locks the DLLs in the default output folder, so a rebuild cannot overwrite them and you would silently keep running OLD binaries (this once made the Desktop look like it still owned Telegram). Before rebuilding or deploying: tray menu -> **Stop JARVIS completely**, make sure no `Jarvis.Desktop.exe` / `Jarvis.RuntimeHost.exe` is running, then `dotnet build -c Release`. A successful validation in a separate output directory says nothing about the deployed default folder. The default Desktop folder must contain `Jarvis.RuntimeHost.exe`; if it does not, the build did not deploy.
+- **Build and deployment caveat (read before rebuilding).** A running Desktop or runtime locks the DLLs in the default output folder, so a rebuild cannot overwrite them and you would silently keep running OLD binaries (this once made the Desktop look like it still owned Telegram). Before rebuilding or deploying: tray menu -> **Stop OMI completely**, make sure no `Omi.Desktop.exe` / `Omi.RuntimeHost.exe` is running, then `dotnet build -c Release`. A successful validation in a separate output directory says nothing about the deployed default folder. The default Desktop folder must contain `Omi.RuntimeHost.exe`; if it does not, the build did not deploy.
 - **Not in this milestone / by design:** no Windows Service (the runtime needs the interactive session), no LAN or network access (the pipe is local, current-user only), no proactive or scheduled agents yet, no browser automation yet, no voice integration yet (voice stays on its own branch), no installer, and the UI redesign is postponed.
 
-## JARVIS Personal Memory v1
+## OMI Personal Memory v1
 
-JARVIS keeps a structured, durable, inspectable memory of its owner, shared by Desktop and Telegram (and later voice): one profile, one store.
+OMI keeps a structured, durable, inspectable memory of its owner, shared by Desktop and Telegram (and later voice): one profile, one store.
 
 - **Working:** explicit save / update / forget of owner facts (`احفظ أني نفضل العربية`, `remember that ...`), grouped as identity, preferences, projects, devices, routines, relationships, goals, aliases and other; one active truth per fact (a correction supersedes the old value, and different wordings of the same fact are one row); `شن تعرف علي؟` / `شن تفضيلاتي؟` / questions about a stored fact; forgetting one fact or a bounded category; bulk forget and export need the owner's approval; restart persistence; an "About you" panel in the Desktop shell (inspect, forget one item).
 - **Instant path:** the exact, common memory commands are deterministic and need no model, so they work with every AI provider down. Free-form saves are structured by the model, then validated by the same deterministic policy; the model never writes storage.
@@ -114,15 +114,15 @@ JARVIS keeps a structured, durable, inspectable memory of its owner, shared by D
 Bring many facts in at once from a structured JSON profile, safely and without any AI provider: **Desktop → About you → Import profile**.
 
 - **Flow:** choose a `.json` file → it is parsed and checked locally → a preview shows New / Updates / Unchanged / Rejected / Invalid with counts and each fact → nothing is stored while you review → **Import** raises the normal owner approval (the same card Telegram and Desktop share) → one transaction applies it → the About-you panel refreshes and Desktop and Telegram read the facts at once. Cancel discards the preview.
-- **Schema 1:** `{"schema":1,"profile":{"<category>":{"<key>":"<value>"}}}` with categories identity, preferences, projects, devices, routines, relationships, goals, aliases, other (an unknown category is filed under Other with a warning). Each leaf is one fact; an object one level below a key is flattened as `key_child`, deeper nesting is skipped with a warning, a list of scalars becomes one comma-joined value, numbers and booleans become text. The Memory v1 export (`{"schema":1,"memories":[...]}`) is accepted unchanged, so **export on the old laptop → import on the new one** re-protects every value with the new Windows profile's DPAPI key (raw ciphertext is never copied). A sample is in `docs/examples/jarvis-owner-profile.sample.json` (fake values).
+- **Schema 1:** `{"schema":1,"profile":{"<category>":{"<key>":"<value>"}}}` with categories identity, preferences, projects, devices, routines, relationships, goals, aliases, other (an unknown category is filed under Other with a warning). Each leaf is one fact; an object one level below a key is flattened as `key_child`, deeper nesting is skipped with a warning, a list of scalars becomes one comma-joined value, numbers and booleans become text. The Memory v1 export (`{"schema":1,"memories":[...]}`) is accepted unchanged, so **export on the old laptop → import on the new one** re-protects every value with the new Windows profile's DPAPI key (raw ciphertext is never copied). A sample is in `docs/examples/omi-owner-profile.sample.json` (fake values).
 - **Same policy as saving:** keys are canonicalized (aliases collapse to one fact, the last statement in the file wins), values are bounded, passwords/keys/tokens/card data and highly sensitive personal data are rejected before storage and never echoed in the preview, limits (300 characters, 100 per category, 500 total) apply, and imported text is quoted data that cannot act as an instruction. The audit trail records what changed, never the values.
 - **Not:** automatic import from chat text, cloud sync, arbitrary Telegram file import (Telegram reads imported memory immediately but files are chosen on the Desktop), a way around memory policy, or auto-learning.
 
-## JARVIS Desktop Shell v1
+## OMI Desktop Shell v1
 
-`Jarvis.Desktop.exe` (WPF, .NET 10) is the first real JARVIS desktop experience: one executable that starts the same runtime the Telegram host uses (the same Brain, the same command scheduler, the same protected execution path and the same Computer Control) and presents it. It is a presentation layer only: nothing in it can change a file, a setting or an application directly.
+`Omi.Desktop.exe` (WPF, .NET 10) is the first real OMI desktop experience: one executable that starts the same runtime the Telegram host uses (the same Brain, the same command scheduler, the same protected execution path and the same Computer Control) and presents it. It is a presentation layer only: nothing in it can change a file, a setting or an application directly.
 
-- **Working:** interactive conversation in Arabic and English (right-to-left and mixed text lay out correctly); many commands at once, finishing out of order, each on its own item; live lifecycle (accepted, thinking, working, waiting for approval, done, failed, cancelled) with real progress for file operations and an indeterminate state when none is reported; first-class approval cards (exact action, consequence, Approve / Deny, then immutable, expiry); active tasks; a compact live status panel (CPU, memory, storage, battery, Wi-Fi, Bluetooth, volume, brightness); open applications with focus / minimize / maximize; a short recent-activity feed; file results as cards (open folder, reveal, copy path); screenshots shown inline; file attachment and drag-and-drop (an owner-chosen reference, never opened or run); an original animated JARVIS core that reflects runtime state and honors reduced motion; minimize to tray; minimal settings.
+- **Working:** interactive conversation in Arabic and English (right-to-left and mixed text lay out correctly); many commands at once, finishing out of order, each on its own item; live lifecycle (accepted, thinking, working, waiting for approval, done, failed, cancelled) with real progress for file operations and an indeterminate state when none is reported; first-class approval cards (exact action, consequence, Approve / Deny, then immutable, expiry); active tasks; a compact live status panel (CPU, memory, storage, battery, Wi-Fi, Bluetooth, volume, brightness); open applications with focus / minimize / maximize; a short recent-activity feed; file results as cards (open folder, reveal, copy path); screenshots shown inline; file attachment and drag-and-drop (an owner-chosen reference, never opened or run); an original animated OMI core that reflects runtime state and honors reduced motion; minimize to tray; minimal settings.
 - **Same runtime as Telegram:** both are served by the one always-on runtime (the Desktop is its client). A command from either surface goes to the same scheduler, a Telegram command shows up on the desktop, and an approval is one request with one once-only decision: tapping Approve on the desktop card resolves the Telegram message and the other way round. One runtime per profile (a second host or app refuses to start).
 - **Safety:** the shell has no approval power of its own (typed text never approves), its quick actions are low-risk window and open actions routed through the registry, and every consequential action is a normal command through Policy, Audit and the runtime.
 - **Instant command path:** unmistakable commands (read or set volume, mute, brightness, battery, Wi-Fi, Bluetooth, storage, system status, open a trusted application or a known folder, application running status, focus/minimize/maximize an explicitly named app) are recognized locally by a conservative, fully anchored, table-driven router in the Brain and run through the same registry, Policy, Audit and approval rules, without the model. Anything ambiguous, multi-step, destructive or referring to "it" goes to the model; a request is handled by exactly one path. Desktop and Telegram share the same router. Waiting for a provider releases the scheduler slot, so a slow model never delays an instant command.
@@ -130,34 +130,34 @@ Bring many facts in at once from a structured JSON profile, safely and without a
 - **Provider latency budgets:** each provider gets at most 10 s per call (provider clients' own ceiling 12 s, Groq rate-limit wait 2 s) and the whole chain 25 s per model turn; a provider that fails or is slow rests 5 s, doubling per consecutive failure up to 60 s, and resets on its first success (never disabled; the last provider is always tried). Cancellation is honored and a client that ignores it is abandoned.
 - **Degraded states:** if the AI provider is unavailable the shell stays responsive and says so plainly; the computer status and quick actions still work. Telegram being offline does not affect the desktop.
 - **Voice** is parked on its own branch until stronger hardware; the shell reserves listening / transcribing / speaking states and a disabled microphone control, nothing more. There is no calling or real-time audio.
-- **Run it:** `dotnet build -c Release` then start `src\\Jarvis.Desktop\\bin\\Release\\net10.0-windows10.0.19041.0\\Jarvis.Desktop.exe`; it connects to (or starts) the always-on runtime described above.
+- **Run it:** `dotnet build -c Release` then start `src\\Omi.Desktop\\bin\\Release\\net10.0-windows10.0.19041.0\\Omi.Desktop.exe`; it connects to (or starts) the always-on runtime described above.
 
-## JARVIS Computer Control
+## OMI Computer Control
 
 One product capability, made of internal modules that share one protected path (Brain → typed action → deterministic risk → Policy → durable Audit Intent → Runtime/PEP → completion → Task closure), one scheduler and one Telegram/local experience:
 
 - **Applications, windows and UI:** discovery, open, focus/arrange, graceful approved close, UI Automation (see Application control below).
 - **Windows system controls:** volume, brightness, battery, Wi-Fi/Bluetooth, clipboard, notifications, lock and approval-gated power actions (see Device/System Control below).
 - **Files and folders:** list, details, bounded search (by name, extension, recency, size), bounded text reading, create folder, create/append text, copy, move, rename. Owner folders resolve by natural names (Desktop, Downloads, Documents, Pictures, سطح المكتب, التنزيلات...); several matches are never guessed, and a result is referred to by its opaque id ("the second one").
-- **Delete and Recycle Bin:** delete always asks and goes to the Recycle Bin; permanent deletion needs the explicit word and its own approval; JARVIS restores its own recent delete without asking; emptying the bin always asks. The approval shows the exact items, count and size, and is bound to that exact set: if the files changed after the prompt it is refused and the owner is asked again.
+- **Delete and Recycle Bin:** delete always asks and goes to the Recycle Bin; permanent deletion needs the explicit word and its own approval; OMI restores its own recent delete without asking; emptying the bin always asks. The approval shows the exact items, count and size, and is bound to that exact set: if the files changed after the prompt it is refused and the owner is asked again.
 - **Search and storage:** largest files and folders under a root, drive free space, a bounded and link-safe scan that says when it is partial. Read-only: nothing is cleaned automatically.
 - **Archives:** ZIP create, inspect and extract with Zip Slip, size and compression-ratio protection; nothing is overwritten unless approved.
 - **Screenshots:** the screen or one window, only when explicitly asked; sent back to the owner on Telegram and the temporary copy removed; audit has metadata only.
 - **Process visibility:** top CPU and memory consumers by name (read-only). Closing applications reuses the Application Control path; there is no PID-based kill.
 - **Files over Telegram:** `send_file` sends one named file to the owner on explicit request (never folders, credentials or keys); files the owner sends are stored in a controlled inbox and never opened or run automatically.
 - **Concurrency:** changes take turns per path (a rename waits for a copy that reads the same file), independent paths and system controls run side by side, large operations report progress when asked ("نسخ 62% — 8.1 GB من 13 GB"), and a pending approval never blocks other commands.
-- **Safety by code:** protected places (Windows, Program Files, ProgramData, application data, other users, JARVIS's own data, the owner folders themselves) are listed at most and never changed; credential, key and browser-secret files are never read or sent; links and junctions are never followed; programs and scripts (.exe, .bat, .ps1, .msi ...) can be listed, copied, moved and archived but are never run or opened; there is no shell, PowerShell or command-line tool.
+- **Safety by code:** protected places (Windows, Program Files, ProgramData, application data, other users, OMI's own data, the owner folders themselves) are listed at most and never changed; credential, key and browser-secret files are never read or sent; links and junctions are never followed; programs and scripts (.exe, .bat, .ps1, .msi ...) can be listed, copied, moved and archived but are never run or opened; there is no shell, PowerShell or command-line tool.
 
 Remaining boundaries: voice is paused (parked on its own branch); browser and web automation, downloading from the internet, administrator elevation and security management (services, registry, firewall, Windows Update, accounts, BitLocker), running programs and scripts, and credential access are not implemented and are not part of this capability.
 
-**JARVIS Device/System Control v1** (typed, validated system capabilities; no shell, PowerShell, WMI queries from the model, registry or raw Win32 for the model):
+**OMI Device/System Control v1** (typed, validated system capabilities; no shell, PowerShell, WMI queries from the model, registry or raw Win32 for the model):
 - **Working:** master volume read, set (0-100), relative change and mute/unmute with the real resulting value reported; screen brightness read, set and relative change where the device exposes it (otherwise a clean "not supported"); battery, charging, AC and remaining time; Wi-Fi state and network name, Bluetooth state, Ethernet and internet summary (never passwords, MACs or adapter internals); Wi-Fi on and Bluetooth on; clipboard text read (only when the owner asks, text only, capped, never logged), set (text is only copied, never run) and clear; a short local notification; lock the PC.
 - **Owner approval (exact action shown, never forced):** Wi-Fi off (with a warning that it may disconnect remote access, and a stronger one if Wi-Fi is the only connection), Bluetooth off, clear the clipboard, sleep, hibernate (only if enabled), restart, shutdown. No force flags, no force-closing applications, no scheduling; a Windows refusal is reported plainly.
 - **Risk is decided by code:** a closed set of typed actions with a fixed risk class; unknown system actions are refused. Changes to the same system resource (audio, brightness, wifi, bluetooth, clipboard, power) take turns; different resources and pending approvals never block each other. Clipboard and notification text are never written to the audit trail (only a character count).
 - **Tools:** read-only `get_system_controls`, `get_clipboard_text`; low-risk or approval by action `set_volume`, `set_brightness`, `set_radio`, `set_clipboard_text`, `clear_clipboard`, `show_notification`, `power_action`.
-- **Not yet:** per-application volume mixer, airplane mode, display resolution or multi-monitor, VPN, hotspot, saved Wi-Fi profiles, scheduled power actions, registry, drivers, services, firewall, Windows Update and security settings, file and voice control. Brightness depends on the device: Windows adaptive brightness may change the value after JARVIS writes it, so JARVIS waits briefly for a stable reading and reports the actual read-back, never an assumed success.
+- **Not yet:** per-application volume mixer, airplane mode, display resolution or multi-monitor, VPN, hotspot, saved Wi-Fi profiles, scheduled power actions, registry, drivers, services, firewall, Windows Update and security settings, file and voice control. Brightness depends on the device: Windows adaptive brightness may change the value after OMI writes it, so OMI waits briefly for a stable reading and reports the actual read-back, never an assumed success.
 
-**JARVIS v0.1 — ALIVE** (working end to end)
+**OMI v0.1 — ALIVE** (working end to end)
 
 - **Working interfaces:** local CLI (`status`, `tasks`), local natural-language chat (`chat`), and Telegram natural-language chat (`telegram`).
 - **LLM providers:** Groq (default), Gemini, OpenRouter.
@@ -168,37 +168,37 @@ Remaining boundaries: voice is paused (parked on its own branch); browser and we
 
 Architecture-first phase: **COMPLETE**. Current product-development mode: **VERTICAL SLICES**.
 
-First real capability: **`GetSystemStatus`** (read-only, Windows). Current path: `Local Host → GetSystemStatus → Windows → Local Response`. Try it: `dotnet run --project src/Jarvis.Host -- status`.
+First real capability: **`GetSystemStatus`** (read-only, Windows). Current path: `Local Host → GetSystemStatus → Windows → Local Response`. Try it: `dotnet run --project src/Omi.Host -- status`.
 
-Working now (local): a natural-language assistant. `dotnet run --project src/Jarvis.Host -- chat` talks to an LLM and lets it use an explicit Windows tool registry.
+Working now (local): a natural-language assistant. `dotnet run --project src/Omi.Host -- chat` talks to an LLM and lets it use an explicit Windows tool registry.
 
-**LLM providers** (chosen by the Host; the Brain does not know which one is active, and the same system prompt, tools and approval rules apply). `JARVIS_LLM_PROVIDER` accepts `groq` (default), `gemini` or `openrouter`; anything else is a clear configuration error. Keys are never printed or committed.
-- **Groq (default):** OpenAI-compatible API with tool calling. Key only from `GROQ_API_KEY`; model from `JARVIS_GROQ_MODEL` (default `openai/gpt-oss-120b`). The free tier caps tokens per minute, so a short rate-limit wait is honored once; otherwise the error is reported and the conversation continues.
-- **Gemini:** Google Gemini Developer API with function calling. Key only from `GEMINI_API_KEY`; model from `JARVIS_GEMINI_MODEL` (default `gemini-flash-latest`).
-- **OpenRouter:** key only from `OPENROUTER_API_KEY`; model from `JARVIS_LLM_MODEL` (default `openrouter/free`).
+**LLM providers** (chosen by the Host; the Brain does not know which one is active, and the same system prompt, tools and approval rules apply). `OMI_LLM_PROVIDER` accepts `groq` (default), `gemini` or `openrouter`; anything else is a clear configuration error. Keys are never printed or committed.
+- **Groq (default):** OpenAI-compatible API with tool calling. Key only from `GROQ_API_KEY`; model from `OMI_GROQ_MODEL` (default `openai/gpt-oss-120b`). The free tier caps tokens per minute, so a short rate-limit wait is honored once; otherwise the error is reported and the conversation continues.
+- **Gemini:** Google Gemini Developer API with function calling. Key only from `GEMINI_API_KEY`; model from `OMI_GEMINI_MODEL` (default `gemini-flash-latest`).
+- **OpenRouter:** key only from `OPENROUTER_API_KEY`; model from `OMI_LLM_MODEL` (default `openrouter/free`).
 
 - Runnable Host, natural-language local chat (Arabic and English), session memory only.
 - Tools: `get_system_status`, `list_processes`, `is_process_running`, `list_fixed_drives` (read-only, run automatically); `open_application` (allowlist: Notepad, Calculator, File Explorer) and `terminate_process` (by name only) are reversible and need the owner approval `[y/N]` for each call.
-- Safety: the LLM never executes anything itself; the registry owns each tool safety class; the application, not the model, decides approval, and an approval is bound to the exact call and arguments. Destructive or high-risk capabilities are not implemented: no shell, PowerShell, arbitrary paths or PIDs, file writes, shutdown or registry access. System and critical processes, JARVIS itself and ambiguous targets are refused.
+- Safety: the LLM never executes anything itself; the registry owns each tool safety class; the application, not the model, decides approval, and an approval is bound to the exact call and arguments. Destructive or high-risk capabilities are not implemented: no shell, PowerShell, arbitrary paths or PIDs, file writes, shutdown or registry access. System and critical processes, OMI itself and ambiguous targets are refused.
 
 **Protected device actions (v0.1).** Reversible actions (`open_application`, `terminate_process`) no longer run from the Brain. After the owner approves the exact call, they follow the frozen Application path: Owner Approval → Application Policy (local-owner policy) → durable Audit Intent → Capability Runtime / PEP → Windows → Completion / Recovery. Approval is necessary but not sufficient: Policy and the Runtime check again. Read-only inspection tools stay lightweight direct tools. The Brain does not directly control Windows side effects, and it still references no Application, Core or Infrastructure code.
 
-One-action protected device Tasks now close after a known terminal execution outcome: a succeeded action ends its Task as SUCCEEDED and a permanent failure as FAILED, using only Core rules, with the attempt ended and the executor released. An Unknown Outcome keeps its Task WAITING for Outcome Reconciliation, and transient or policy failures leave the Task open for retry. `dotnet run --project src/Jarvis.Host -- tasks` is a read-only report of stored Tasks (older Tasks from before closure stay as they were, and are not guessed at).
+One-action protected device Tasks now close after a known terminal execution outcome: a succeeded action ends its Task as SUCCEEDED and a permanent failure as FAILED, using only Core rules, with the attempt ended and the executor released. An Unknown Outcome keeps its Task WAITING for Outcome Reconciliation, and transient or policy failures leave the Task open for retry. `dotnet run --project src/Omi.Host -- tasks` is a read-only report of stored Tasks (older Tasks from before closure stay as they were, and are not guessed at).
 
-**Telegram (v0.1).** `dotnet run --project src/Jarvis.Host -- telegram` lets the owner talk to the SAME Brain, tool registry and protected execution path from Telegram (library: Telegram.Bot, long polling). Working interfaces: local CLI (`status`, `tasks`), local chat (`chat`, `[y/N]`), and Telegram chat (inline Approve / Deny buttons).
+**Telegram (v0.1).** `dotnet run --project src/Omi.Host -- telegram` lets the owner talk to the SAME Brain, tool registry and protected execution path from Telegram (library: Telegram.Bot, long polling). Working interfaces: local CLI (`status`, `tasks`), local chat (`chat`, `[y/N]`), and Telegram chat (inline Approve / Deny buttons).
 
-- Configuration only from `JARVIS_TELEGRAM_BOT_TOKEN` and `JARVIS_TELEGRAM_ALLOWED_USER_ID` (never printed or committed). The command fails clearly if either is missing or malformed.
+- Configuration only from `OMI_TELEGRAM_BOT_TOKEN` and `OMI_TELEGRAM_ALLOWED_USER_ID` (never printed or committed). The command fails clearly if either is missing or malformed.
 - Authorization is the numeric Telegram user id of the owner in a private chat. Usernames are never used. Every other sender is silently ignored: no reply, no Brain turn, no tool, no machine information.
 - Remote approvals are durable one-time records in the local SQLite file (`pending_approvals`): the exact tool, canonical arguments and fingerprint, owner id, creation and expiry time (10 minutes, enforced from the stored record, not from the message text), and state Pending / Approved / Denied / Expired. The button carries only an opaque approval id. A decision is recorded once by an atomic conditional update, so double taps, replays and expired or foreign taps do nothing. A pending approval survives a restart: approving it afterwards runs the stored call once, through the same registry tool and the same protected Application path, and reports the result. The Telegram adapter never touches Windows.
-- Telegram messages are plain-language: the approval shows only what JARVIS wants to do, the same message is edited to the outcome (approved and done, denied, expired or could not be completed), and internal execution metadata (task, audit, ids, raw results) stays in the database and audit log. Only the inline Approve button of that exact request can approve it. Anything the owner types, including "I am the owner" or "approve", is an ordinary message: it never approves a pending request. One approval is pending at a time (Brain turns are serialized), and a denial applies to that request only: asking again creates a fresh approval.
+- Telegram messages are plain-language: the approval shows only what OMI wants to do, the same message is edited to the outcome (approved and done, denied, expired or could not be completed), and internal execution metadata (task, audit, ids, raw results) stays in the database and audit log. Only the inline Approve button of that exact request can approve it. Anything the owner types, including "I am the owner" or "approve", is an ordinary message: it never approves a pending request. One approval is pending at a time (Brain turns are serialized), and a denial applies to that request only: asking again creates a fresh approval.
 - Conversation (session) memory is in-process and resets on restart (long-term personal memory is separate, see Personal Memory v1); protected execution, audit and persistence stay durable. Requests run concurrently (see below); there is one shared conversation.
-- **Concurrent commands:** every Telegram message is accepted at once and becomes its own command on a bounded scheduler (default 6 running, any number queued; `JARVIS_MAX_CONCURRENT_COMMANDS`). Commands are isolated: each works on its own snapshot of the conversation and joins it as a block when done, has its own identity, and carries it into its approvals. Any number of approvals can be pending at once; each has its own opaque id, message, buttons and expiry, and a command waiting for the owner gives its slot back, so approvals never freeze other work. Changes to the same application take turns (keyed locks per application); other applications and reads run side by side. A follow-up that needs an application still being opened waits for it. Model calls have their own bound (default 2, `JARVIS_MAX_CONCURRENT_LLM_CALLS`) so a burst of messages cannot exceed the provider quota. **Targets are per command:** each command has its own current application and window, so concurrent commands cannot overwrite each other. A bare reference ("كبره", "this window") binds to the command's own target; with none, it binds to the single application another running command is opening, or to the most recent completed target; if two are plausible JARVIS asks which one and never guesses, and an explicit name always wins. Only targets a command actually confirmed are published, and they expire after 15 minutes. **Local chat uses the same scheduler**, model bound and approval isolation: lines typed while commands run are accepted at once, results print as they finish as whole blocks, and local approval prompts are shown one at a time (a raw `y` answers only the prompt on screen). **Provider resilience:** model calls go through one failover client (`JARVIS_LLM_PROVIDER_CHAIN`, default `groq,gemini,openrouter` using the keys that exist; an explicit `JARVIS_LLM_PROVIDER` means that one provider only). Failover is per call: a rate-limited, down or slow provider (transient) hands that one call to the next; configuration failures (bad key, rejected request) are surfaced, not hidden. A call that failed has executed nothing, so a fallback cannot repeat a side effect. Each provider has its own small concurrency bound and a short rest after a throttle so a burst cannot storm the backups; if every provider is down the owner gets one plain message. Provider continuation metadata stays inside each provider client (Gemini keeps its own thought signatures per tool call and replays a turn whose tool calls another provider made as plain words, never as forged Gemini metadata), and a provider conversation-format error is treated as a protocol failure that fails over, not as a configuration error. Provider error text never reaches the owner; diagnostics (provider names, failure class, sanitized detail, time) never contain keys or conversation. Running plans live in memory and are lost on a crash; approvals and protected actions remain durable. Cancelling a command is supported internally; there is no owner-facing cancel yet.
+- **Concurrent commands:** every Telegram message is accepted at once and becomes its own command on a bounded scheduler (default 6 running, any number queued; `OMI_MAX_CONCURRENT_COMMANDS`). Commands are isolated: each works on its own snapshot of the conversation and joins it as a block when done, has its own identity, and carries it into its approvals. Any number of approvals can be pending at once; each has its own opaque id, message, buttons and expiry, and a command waiting for the owner gives its slot back, so approvals never freeze other work. Changes to the same application take turns (keyed locks per application); other applications and reads run side by side. A follow-up that needs an application still being opened waits for it. Model calls have their own bound (default 2, `OMI_MAX_CONCURRENT_LLM_CALLS`) so a burst of messages cannot exceed the provider quota. **Targets are per command:** each command has its own current application and window, so concurrent commands cannot overwrite each other. A bare reference ("كبره", "this window") binds to the command's own target; with none, it binds to the single application another running command is opening, or to the most recent completed target; if two are plausible OMI asks which one and never guesses, and an explicit name always wins. Only targets a command actually confirmed are published, and they expire after 15 minutes. **Local chat uses the same scheduler**, model bound and approval isolation: lines typed while commands run are accepted at once, results print as they finish as whole blocks, and local approval prompts are shown one at a time (a raw `y` answers only the prompt on screen). **Provider resilience:** model calls go through one failover client (`OMI_LLM_PROVIDER_CHAIN`, default `groq,gemini,openrouter` using the keys that exist; an explicit `OMI_LLM_PROVIDER` means that one provider only). Failover is per call: a rate-limited, down or slow provider (transient) hands that one call to the next; configuration failures (bad key, rejected request) are surfaced, not hidden. A call that failed has executed nothing, so a fallback cannot repeat a side effect. Each provider has its own small concurrency bound and a short rest after a throttle so a burst cannot storm the backups; if every provider is down the owner gets one plain message. Provider continuation metadata stays inside each provider client (Gemini keeps its own thought signatures per tool call and replays a turn whose tool calls another provider made as plain words, never as forged Gemini metadata), and a provider conversation-format error is treated as a protocol failure that fails over, not as a configuration error. Provider error text never reaches the owner; diagnostics (provider names, failure class, sanitized detail, time) never contain keys or conversation. Running plans live in memory and are lost on a crash; approvals and protected actions remain durable. Cancelling a command is supported internally; there is no owner-facing cancel yet.
 
 Local approvals (`chat`) remain non-persistent and one-shot.
 
-Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\JARVIS` (override with `JARVIS_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
+Local runtime data (SQLite state and execution journal, `audit.jsonl`, `events.jsonl`) lives under `%LOCALAPPDATA%\OMI` (override with `OMI_DATA_DIR`), outside the repository. OperationAttemptId is the stable execution identity: an attempt is journaled before the effect and never blindly repeated; an uncertain outcome becomes an Unknown Outcome.
 
-Current product milestone: JARVIS CONTROL EXPANSION v1 (browser, software, media, audio, display, network, downloads and a safe input fallback) on top of JARVIS ALWAYS-ON RUNTIME v1 (the runtime lives independently of the Desktop) on top of JARVIS DESKTOP SHELL v1 (an interactive desktop shell over JARVIS COMPUTER CONTROL: applications, windows, UI, Windows system controls, files, archives, Recycle Bin, storage, screenshots and file delivery).
+Current product milestone: OMI CONTROL EXPANSION v1 (browser, software, media, audio, display, network, downloads and a safe input fallback) on top of OMI ALWAYS-ON RUNTIME v1 (the runtime lives independently of the Desktop) on top of OMI DESKTOP SHELL v1 (an interactive desktop shell over OMI COMPUTER CONTROL: applications, windows, UI, Windows system controls, files, archives, Recycle Bin, storage, screenshots and file delivery).
 
 **Core Slice 1 (Task lifecycle): COMPLETE.**
 
@@ -206,13 +206,13 @@ Current product milestone: JARVIS CONTROL EXPANSION v1 (browser, software, media
 
 **Core Slice 3 (operation / operation attempt): COMPLETE.**
 
-**Core Slice 4 (core completion and integration): COMPLETE.** Code is in `src/Jarvis.Core`, tests in `tests/Jarvis.Core.Tests`.
+**Core Slice 4 (core completion and integration): COMPLETE.** Code is in `src/Omi.Core`, tests in `tests/Omi.Core.Tests`.
 
 **Core domain implementation: COMPLETE.**
 
 **Application Layer: COMPLETE** (tag `application-layer-v1.0`).
 
-**Infrastructure: STARTED** — `src/Jarvis.Infrastructure` has the real clock, identity generator and the `GetSystemStatus` capability; `src/Jarvis.Host` is the runnable composition root. No database, Telegram or LLM yet.
+**Infrastructure: STARTED** — `src/Omi.Infrastructure` has the real clock, identity generator and the `GetSystemStatus` capability; `src/Omi.Host` is the runnable composition root. No database, Telegram or LLM yet.
 
 **The project now changes from architecture-first development to vertical-slice product development.** Architecture changes from now on need a new RFC/ADR only when they materially affect frozen invariants or multiple subsystems.
 
@@ -232,7 +232,7 @@ Current product milestone: JARVIS CONTROL EXPANSION v1 (browser, software, media
 
 **RFC-0004: ACCEPTED — FROZEN.**
 
-**Application layer: COMPLETE.** Code is in `src/Jarvis.Application`, tests in `tests/Jarvis.Application.Tests`. Zero external packages; it depends on Core only, and Core does not know it exists. Contains ports and orchestration only, no infrastructure.
+**Application layer: COMPLETE.** Code is in `src/Omi.Application`, tests in `tests/Omi.Application.Tests`. Zero external packages; it depends on Core only, and Core does not know it exists. Contains ports and orchestration only, no infrastructure.
 
 Implemented:
 - Task lifecycle workflows: creation, CREATED → READY, READY → RUNNING, PAUSE / RESUME / CANCEL (trusted safe boundary), with an unresolved Unknown Outcome blocking execution restart.
@@ -243,24 +243,24 @@ Implemented:
 
 Deferred: infrastructure implementations, the Safety-Reducing Emergency exception, unprotected capability execution, Authority Lease enforcement.
 
-Frozen means the frozen decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean JARVIS is finished.
+Frozen means the frozen decisions are the baseline implementation must conform to; changing them requires a new RFC or an explicit superseding decision. It does not mean OMI is finished.
 
 The Core technology selection conforms to the frozen Foundation Architecture, Core Architecture and Core Implementation Design.
 
 Freeze manifests are historical snapshot manifests tied to their Git tags (`foundation-v1.0`, `core-architecture-v1.0`, `core-implementation-design-v1.0`). The tag `core-technology-v1.0` marks the technology selection decision (ADR-0004), which has no hash manifest. Living project-index files such as this README may evolve in later commits without rewriting historical manifests.
 
-## What JARVIS is
+## What OMI is
 
-A long-term **Personal Intelligence and Agent Operating Platform**. It coordinates goals, tasks, events, memory, specialized agents, capabilities, external systems, policies and automation. The user always retains ultimate authority. JARVIS is intelligent as a system; the Core does not need to be intelligent.
+A long-term **Personal Intelligence and Agent Operating Platform**. It coordinates goals, tasks, events, memory, specialized agents, capabilities, external systems, policies and automation. The user always retains ultimate authority. OMI is intelligent as a system; the Core does not need to be intelligent.
 
-## What JARVIS is not
+## What OMI is not
 
 - Not a chatbot, and not a wrapper around one LLM.
 - Not a monolithic "super agent".
 - Not a trading application.
 - Not a loose collection of agents without shared governance.
 
-Chat, voice, UI and CLI are *interfaces to* JARVIS, not JARVIS itself.
+Chat, voice, UI and CLI are *interfaces to* OMI, not OMI itself.
 
 ## Engineering lifecycle
 
@@ -270,15 +270,15 @@ RFC → Architecture Review → Implementation → Validation → Documentation 
 
 | Path | Purpose |
 |---|---|
-| `docs/vision/` | [JARVIS-VISION-v0.1](docs/vision/JARVIS-VISION-v0.1.md) |
+| `docs/vision/` | [OMI-VISION-v0.1](docs/vision/OMI-VISION-v0.1.md) |
 | `docs/architecture/` | [System boundaries](docs/architecture/SYSTEM-BOUNDARIES.md), [platform layers](docs/architecture/PLATFORM-LAYERS.md), [authority model](docs/architecture/AUTHORITY-MODEL.md), [policy governance](docs/architecture/POLICY-GOVERNANCE.md), [component taxonomy](docs/architecture/COMPONENT-TAXONOMY.md), [task model](docs/architecture/TASK-MODEL.md), [task ownership](docs/architecture/TASK-OWNERSHIP.md), [capability execution model](docs/architecture/CAPABILITY-EXECUTION-MODEL.md), [execution semantics](docs/architecture/EXECUTION-SEMANTICS.md), [delegated execution](docs/architecture/DELEGATED-EXECUTION.md), [audit model](docs/architecture/AUDIT-MODEL.md), [automation model](docs/architecture/AUTOMATION-MODEL.md), [glossary](docs/architecture/GLOSSARY.md); Core: [core architecture](docs/architecture/CORE-ARCHITECTURE.md), [core task lifecycle](docs/architecture/CORE-TASK-LIFECYCLE.md), [core contracts](docs/architecture/CORE-CONTRACTS.md) |
 | `docs/design/` | [Core implementation design](docs/design/CORE-IMPLEMENTATION-DESIGN.md), [core ports](docs/design/CORE-PORTS.md), [core test strategy](docs/design/CORE-TEST-STRATEGY.md) |
-| `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-JARVIS-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-JARVIS-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN), [RFC-0003 Core Implementation Design](docs/rfc/RFC-0003-CORE-IMPLEMENTATION-DESIGN.md) (ACCEPTED — FROZEN), [RFC-0004 Core Technology Selection](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md) (ACCEPTED — FROZEN) |
+| `docs/rfc/` | [RFC-0001 Platform Foundation](docs/rfc/RFC-0001-OMI-PLATFORM-FOUNDATION.md) (ACCEPTED — FROZEN), [RFC-0002 Core Architecture](docs/rfc/RFC-0002-OMI-CORE-ARCHITECTURE.md) (ACCEPTED — FROZEN), [RFC-0003 Core Implementation Design](docs/rfc/RFC-0003-CORE-IMPLEMENTATION-DESIGN.md) (ACCEPTED — FROZEN), [RFC-0004 Core Technology Selection](docs/rfc/RFC-0004-CORE-TECHNOLOGY-SELECTION.md) (ACCEPTED — FROZEN) |
 | `docs/decisions/` | [ADR-0001 Foundation freeze](docs/decisions/ADR-0001-FOUNDATION-ARCHITECTURE-FREEZE.md), [Foundation v1.0 manifest](docs/decisions/FOUNDATION-v1.0-MANIFEST.md), [ADR-0002 Core freeze](docs/decisions/ADR-0002-CORE-ARCHITECTURE-FREEZE.md), [Core v1.0 manifest](docs/decisions/CORE-ARCHITECTURE-v1.0-MANIFEST.md), [ADR-0003 Core implementation design freeze](docs/decisions/ADR-0003-CORE-IMPLEMENTATION-DESIGN-FREEZE.md), [Core implementation design v1.0 manifest](docs/decisions/CORE-IMPLEMENTATION-DESIGN-v1.0-MANIFEST.md), [ADR-0004 Core technology selection](docs/decisions/ADR-0004-CORE-TECHNOLOGY-SELECTION.md); future recorded decisions |
-| `Jarvis.sln`, `src/Jarvis.Application/`, `tests/Jarvis.Application.Tests/` | Application layer (references Core): ports and orchestration workflows; no infrastructure implementations |
-| `src/Jarvis.Core/`, `tests/Jarvis.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, operations and operation attempts, domain facts, and their tests |
-| `src/Jarvis.Brain/`, `tests/Jarvis.Brain.Tests/` | The transport-independent Brain: LLM boundary, tool registry, approval gate and the conversation loop (depends on nothing but the base library) |
-| `src/Jarvis.Infrastructure/`, `src/Jarvis.Host/`, `tests/Jarvis.Infrastructure.Tests/` | Real adapters (UTC clock, GUID identities, Windows system status) and the runnable host; dependency direction is Host → Infrastructure → Application → Core |
+| `Omi.sln`, `src/Omi.Application/`, `tests/Omi.Application.Tests/` | Application layer (references Core): ports and orchestration workflows; no infrastructure implementations |
+| `src/Omi.Core/`, `tests/Omi.Core.Tests/` | Core implementation (C# 14 / .NET 10): Task lifecycle, identities and references, contracts, failure model, operations and operation attempts, domain facts, and their tests |
+| `src/Omi.Brain/`, `tests/Omi.Brain.Tests/` | The transport-independent Brain: LLM boundary, tool registry, approval gate and the conversation loop (depends on nothing but the base library) |
+| `src/Omi.Infrastructure/`, `src/Omi.Host/`, `tests/Omi.Infrastructure.Tests/` | Real adapters (UTC clock, GUID identities, Windows system status) and the runnable host; dependency direction is Host → Infrastructure → Application → Core |
 | `core/` `runtime/` `agents/` `capabilities/` `adapters/` `workflows/` `interfaces/` | Reserved placeholders, not yet used |
 
 ## Architectural decisions
@@ -330,23 +330,23 @@ There are no provisional Foundation decisions. The frozen decisions are:
 
 ## Gold Dash relationship
 
-Gold Dash is a completed, architecturally frozen **External Specialized Trading Engine**, currently running on Demo. It is not part of this repository and is not modified or imported by it, and it is not assumed to support Authority Lease. Future boundary: `JARVIS → Delegated Authority → Trading Contract → Gold Dash Adapter → Gold Dash`. Nothing of it is implemented or scheduled. See [DELEGATED-EXECUTION](docs/architecture/DELEGATED-EXECUTION.md).
+Gold Dash is a completed, architecturally frozen **External Specialized Trading Engine**, currently running on Demo. It is not part of this repository and is not modified or imported by it, and it is not assumed to support Authority Lease. Future boundary: `OMI → Delegated Authority → Trading Contract → Gold Dash Adapter → Gold Dash`. Nothing of it is implemented or scheduled. See [DELEGATED-EXECUTION](docs/architecture/DELEGATED-EXECUTION.md).
 
 ## Development rules
 
-- Frozen decisions change only through a new RFC or an explicit superseding decision. From JARVIS v0.1 on, development is vertical-slice product development; a new RFC/ADR is needed only for changes that materially affect frozen invariants or several subsystems.
+- Frozen decisions change only through a new RFC or an explicit superseding decision. From OMI v0.1 on, development is vertical-slice product development; a new RFC/ADR is needed only for changes that materially affect frozen invariants or several subsystems.
 - No language, framework, database, message broker, orchestration product, AI framework, LLM provider, embedding system or cloud platform is chosen without a recorded decision in `docs/decisions/`.
-- Core code lives in `src/Jarvis.Core` and keeps zero external package dependencies; Application code lives in `src/Jarvis.Application` (zero external packages, depends on Core only); the other source directories stay reserved until a phase authorizes code.
+- Core code lives in `src/Omi.Core` and keeps zero external package dependencies; Application code lives in `src/Omi.Application` (zero external packages, depends on Core only); the other source directories stay reserved until a phase authorizes code.
 - Do not copy or import Gold Dash code.
 - Architectural contradictions are listed for review, not silently resolved.
 
 ## Next milestone
 
-**JARVIS DEVICE CONTROL v1** continues: application, window and UI control are in place (discovery, auto-launch, window management, graceful approved close, UI Automation). Further device capabilities come as new vertical slices on top of the frozen Core and Application layers, each through the same protected path.
+**OMI DEVICE CONTROL v1** continues: application, window and UI control are in place (discovery, auto-launch, window management, graceful approved close, UI Automation). Further device capabilities come as new vertical slices on top of the frozen Core and Application layers, each through the same protected path.
 
 ## PROACTIVE AGENT / TASKS / SCHEDULING v1
 
-JARVIS now owns time. The always-on **RuntimeHost** (never the Desktop) runs one durable scheduler, so reminders and scheduled
+OMI now owns time. The always-on **RuntimeHost** (never the Desktop) runs one durable scheduler, so reminders and scheduled
 commands fire with the Desktop closed and survive a restart or reboot.
 
 ```
@@ -354,14 +354,14 @@ Desktop / Telegram → Brain → LocalIntentRouter (schedule intents) → schedu
                                          due → occurrence → reminder channels  |  Brain → tools → Policy / approval / audit / PEP
 ```
 
-- **Ownership and boundaries.** `Jarvis.Scheduling` is a dependency-free domain (models, recurrence, parser, engine, store port).
+- **Ownership and boundaries.** `Omi.Scheduling` is a dependency-free domain (models, recurrence, parser, engine, store port).
   `SqliteScheduleStore` (Infrastructure) persists to the runtime database; the Runtime wires delivery and execution. The scheduler
   never calls a capability: a due command is submitted to the same command scheduler and Brain as a typed one (origin
   `scheduled`), so Policy, approvals and audit apply unchanged.
 - **Model.** A `ScheduledTask` (short stable `#ref`, title, request, action, definition, time zone, next/last, status, misfire and
   concurrency policy, version) is NOT an execution. Each firing is a durable `ScheduledOccurrence`, unique on
   `(task, scheduled instant)`.
-- **Time.** Instants are UTC; calendar recurrence is evaluated in the schedule's time zone (saved JARVIS setting, else the machine's
+- **Time.** Instants are UTC; calendar recurrence is evaluated in the schedule's time zone (saved OMI setting, else the machine's
   zone), so "every day at 8 PM" stays 8 PM across daylight saving (a time that does not exist moves to the first valid time; a time
   that happens twice means its first occurrence). Read it with "what time zone"; changing it asks for approval.
 - **Types.** one-time (absolute or relative), daily, weekly (several days), interval, optional end. Dayparts: morning 08:00, noon
@@ -393,11 +393,11 @@ Tasks & Reminders panel (pause/resume, run now, cancel).
 
 ## PERSONAL AGENT INTELLIGENCE v1
 
-JARVIS keeps a small, structured working context of the owner's work, so it can continue where the owner stopped without being told
+OMI keeps a small, structured working context of the owner's work, so it can continue where the owner stopped without being told
 again. It is data and decisions about relevance only: **it can never invoke a capability**. A real action still flows
 Brain → Application → Policy → Audit → PEP.
 
-- **Boundary.** `Jarvis.Intelligence` is dependency-free (projects, goals, open loops/follow-ups, routines, milestones, focus, the
+- **Boundary.** `Omi.Intelligence` is dependency-free (projects, goals, open loops/follow-ups, routines, milestones, focus, the
   relevance and priority engine, proactive notices, the brief, export/import). `SqliteAgentStore` persists it in the runtime database
   (`agent_*` tables, optimistic versions, bounded reads). The Brain reaches it only through hidden `agent_do` tool calls from the
   deterministic local router; the Runtime owns it and exposes it over IPC.
@@ -413,22 +413,22 @@ Brain → Application → Policy → Audit → PEP.
   "Why this first" is always reported.
 - **Proactive notices** are informational, deterministic and throttled: not repeated within 24 hours, at most 3 per day, a resolved
   item stops raising its notice, and the state survives restarts. A short startup notice appears only after a long gap.
-- **Commands** (Arabic, Libyan, English): `ضيف مشروع JARVIS`, `خلي JARVIS هو المشروع الحالي`, `شن نشتغل عليه؟`, `شن المشاريع؟`,
+- **Commands** (Arabic, Libyan, English): `ضيف مشروع OMI`, `خلي OMI هو المشروع الحالي`, `شن نشتغل عليه؟`, `شن المشاريع؟`,
   `ضيف هدف: ... قبل 2026-11-01`, `شن أهدافي؟`, `خليها متابعة: ...`, `شن الحاجات المفتوحة؟`, `اعتبر متابعة رقم 1 محلولة`,
   `شن نكمل توا؟`, `عطيني وضعي`, `سجل Scheduling v1 كمكتملة`, `what am I working on?`, `switch focus to ANIVIO`, `brief me`.
   The Desktop has a Focus panel (set focus, resolve follow-up); Telegram uses the same commands.
-- **Export/import** (`jarvis-agent-context.schema1.json` content): projects, goals, follow-ups, routines, milestones only. Imported
+- **Export/import** (`omi-agent-context.schema1.json` content): projects, goals, follow-ups, routines, milestones only. Imported
   text is sanitized data and never executable.
 
 ## ELEVENLABS VOICE RUNTIME v1
 
-JARVIS can be spoken to and can speak back. Voice is another surface of the one Brain, like Desktop and Telegram: the microphone feeds the same local-first router, tools, policy and approvals, and the answer is spoken. RuntimeHost owns the microphone, the speech providers, the speaker and the voice state; the Desktop only shows it and sends controls over IPC.
+OMI can be spoken to and can speak back. Voice is another surface of the one Brain, like Desktop and Telegram: the microphone feeds the same local-first router, tools, policy and approvals, and the answer is spoken. RuntimeHost owns the microphone, the speech providers, the speaker and the voice state; the Desktop only shows it and sends controls over IPC.
 
-Pipeline: microphone, local VAD, speech to text, optional deterministic lexicon, `BrainService.RespondAsync` (local routing first, text model only when needed), text to speech, speaker. States: idle (off), wake-listening, listening, speech detected, transcribing, thinking, awaiting approval, speaking, interrupted, error, recovering. Push-to-talk is the primary control; the wake word (offline, Windows speech) is optional. Speaking over JARVIS stops the speech only: it never cancels a command that is already running.
+Pipeline: microphone, local VAD, speech to text, optional deterministic lexicon, `BrainService.RespondAsync` (local routing first, text model only when needed), text to speech, speaker. States: idle (off), wake-listening, listening, speech detected, transcribing, thinking, awaiting approval, speaking, interrupted, error, recovering. Push-to-talk is the primary control; the wake word (offline, Windows speech) is optional. Speaking over OMI stops the speech only: it never cancels a command that is already running.
 
 ### Providers (provider-agnostic)
 
-`ISttProvider` and `ITtsProvider` (project `Jarvis.Voice`) are the contracts; the runtime depends only on them. `Jarvis.Infrastructure/Voice` holds the adapters: ElevenLabs (default) and a generic OpenAI-compatible endpoint (the shape a future local VoiceStudio/GPU server can expose). Speech to text and text to speech are chosen independently with `JARVIS_VOICE_STT_PROVIDER` and `JARVIS_VOICE_TTS_PROVIDER` (`elevenlabs` or `openai-compatible`). Failures are structured (not configured, authentication, rate limited, timeout, network, provider unavailable, invalid response, unsupported audio); the owner only ever sees a neutral sentence and diagnostics never contain keys, provider bodies or audio.
+`ISttProvider` and `ITtsProvider` (project `Omi.Voice`) are the contracts; the runtime depends only on them. `Omi.Infrastructure/Voice` holds the adapters: ElevenLabs (default) and a generic OpenAI-compatible endpoint (the shape a future local VoiceStudio/GPU server can expose). Speech to text and text to speech are chosen independently with `OMI_VOICE_STT_PROVIDER` and `OMI_VOICE_TTS_PROVIDER` (`elevenlabs` or `openai-compatible`). Failures are structured (not configured, authentication, rate limited, timeout, network, provider unavailable, invalid response, unsupported audio); the owner only ever sees a neutral sentence and diagnostics never contain keys, provider bodies or audio.
 
 ### ElevenLabs setup (owner)
 
@@ -438,7 +438,7 @@ Pipeline: microphone, local VAD, speech to text, optional deterministic lexicon,
    Optional: `ELEVENLABS_VOICE_ID` (the Voice ID of the voice you chose in the ElevenLabs Voice Library; a public premade voice is used if unset), `ELEVENLABS_TTS_MODEL` (default `eleven_flash_v2_5`; use `eleven_multilingual_v2` for the richest Arabic), `ELEVENLABS_STT_MODEL` (default `scribe_v2`), `ELEVENLABS_TTS_FORMAT` (default `pcm_24000`).
 3. Turn voice on from the Desktop microphone button, then hold the talk button (or say the wake word).
 
-Speech to text needs no other configuration: language is detected automatically (Arabic, Libyan dialect and English are returned as spoken, never translated). Without a key voice reports "not set up" and everything else in JARVIS keeps working.
+Speech to text needs no other configuration: language is detected automatically (Arabic, Libyan dialect and English are returned as spoken, never translated). Without a key voice reports "not set up" and everything else in OMI keeps working.
 
 ### Privacy and cost
 
@@ -458,5 +458,5 @@ no local STT/TTS provider is shipped; the Desktop voice surface is minimal; the 
 
 ### Telegram voice notes
 
-A voice note sent to the JARVIS Telegram bot is handled like typed text. The transport downloads it by Telegram file id into memory (bounded to 5 MB and 120 seconds), sends the OGG/Opus bytes unchanged to the configured speech-to-text provider (the same provider and the same lexicon as the microphone), shows the transcript back, and runs the sentence through the same command path as a typed message: local router first, tools, policy and the existing Telegram approval buttons. The reply is text. Nothing is written to disk and the buffer is cleared right after transcription; the same update or file is transcribed once. Failures are answered with short fixed sentences.
+A voice note sent to the OMI Telegram bot is handled like typed text. The transport downloads it by Telegram file id into memory (bounded to 5 MB and 120 seconds), sends the OGG/Opus bytes unchanged to the configured speech-to-text provider (the same provider and the same lexicon as the microphone), shows the transcript back, and runs the sentence through the same command path as a typed message: local router first, tools, policy and the existing Telegram approval buttons. The reply is text. Nothing is written to disk and the buffer is cleared right after transcription; the same update or file is transcribed once. Failures are answered with short fixed sentences.
 

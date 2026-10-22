@@ -1,0 +1,41 @@
+<UserControl x:Class="Omi.Desktop.ProviderHealthPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Inference health, exactly as the runtime reports it. No model names, no speeds, no latencies are invented: if the
+         runtime has not said anything about routing, this panel says that instead of filling the gap. -->
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center"
+                         Fill="{Binding Core.Ai, Converter={StaticResource StateToDot}}" />
+                <TextBlock Grid.Column="1" Text="INFERENCE ENGINES" Style="{StaticResource SubHeader}" Foreground="{StaticResource DimBrush}" Margin="0" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Text="AUTO-ROUTED" Style="{StaticResource Caption}" />
+            </Grid>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,6">
+                <DockPanel>
+                    <Ellipse DockPanel.Dock="Right" Width="7" Height="7" Margin="8,0,0,0" VerticalAlignment="Center"
+                             Fill="{Binding Core.Ai, Converter={StaticResource StateToDot}}" />
+                    <TextBlock Text="Routing" Style="{StaticResource Caption}" />
+                    <TextBlock Text="{Binding Center.ProviderStatusText}" FontWeight="SemiBold" Margin="0" />
+                </DockPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,6"
+                    Visibility="{Binding Center.HasProviderNote, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="Last report" Style="{StaticResource Caption}" />
+                    <TextBlock Text="{Binding Center.ProviderNote}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="The runtime has not reported on routing yet." Style="{StaticResource EmptyText}"
+                       Visibility="{Binding Center.HasProviderNote, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+        </StackPanel>
+    </Border>
+</UserControl>

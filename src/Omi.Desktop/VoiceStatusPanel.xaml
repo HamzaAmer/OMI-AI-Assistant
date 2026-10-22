@@ -1,0 +1,28 @@
+<UserControl x:Class="Omi.Desktop.VoiceStatusPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Voice as the runtime reports it. Every control sends the same voice command as before; nothing here listens or speaks. -->
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <TextBlock Text="VOICE" Style="{StaticResource SectionTitle}" Foreground="{StaticResource VoiceBrush}" />
+            <TextBlock Text="Voice is not available in this session." Style="{StaticResource EmptyText}"
+                       Visibility="{Binding Core.VoiceAvailable, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+            <StackPanel Visibility="{Binding Core.VoiceAvailable, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="{Binding Core.VoiceStateText}" />
+                <TextBlock Text="{Binding Core.VoiceLine}" Style="{StaticResource Caption}" Foreground="{StaticResource TextBrush}" Margin="0,6,0,0"
+                           Visibility="{Binding Core.VoiceLine, Converter={StaticResource PresentToVisibility}}" />
+                <TextBlock Text="{Binding Core.VoiceSaid}" Style="{StaticResource Caption}" Margin="0,2,0,0"
+                           Visibility="{Binding Core.VoiceSaid, Converter={StaticResource PresentToVisibility}}" />
+                <ItemsControl ItemsSource="{Binding Center.VoiceDetails}" Margin="0,10,0,0" />
+                <WrapPanel Margin="0,4,0,0">
+                    <Button Content="Talk" ToolTip="Start or end push-to-talk" Style="{StaticResource FlatButton}" Padding="10,4" Margin="0,0,6,6" Command="{Binding Center.CoreActivateCommand}" />
+                    <Button Content="Voice on/off" Style="{StaticResource FlatButton}" Padding="10,4" Margin="0,0,6,6" Command="{Binding Actions.VoiceToggle}" />
+                    <Button Content="Mute" ToolTip="Mute or unmute the microphone" Style="{StaticResource FlatButton}" Padding="10,4" Margin="0,0,6,6" Command="{Binding Actions.VoiceMute}" />
+                    <Button Content="Sleep/wake" ToolTip="Wake word only, or back to listening" Style="{StaticResource FlatButton}" Padding="10,4" Margin="0,0,6,6" Command="{Binding Actions.VoiceSleep}" />
+                    <Button Content="Stop speaking" Style="{StaticResource FlatButton}" Padding="10,4" Margin="0,0,6,6" Command="{Binding Actions.VoiceStop}"
+                            Visibility="{Binding Core.VoiceSpeaking, Converter={StaticResource BoolToVisibility}}" />
+                </WrapPanel>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>
