@@ -71,6 +71,10 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
      first), timed events get the heads-up (key `cal:<id>@<time>`, so a moved event is announced again). `ProactiveService` reads the
      calendar at most every 5 minutes; a calendar failure is logged by type and the reminders still work.
    - The old local "unsupported" answer for "send an email…" was narrowed to WhatsApp/SMS; email now reaches the model.
+   - The owner's Google Cloud project is `my-omi-512622`; its OAuth app is "In production" (unverified, so Google shows the "hasn't
+     verified" screen: Advanced → Go to OMI; refresh tokens do not expire after 7 days as they do in Testing). Google required a public
+     homepage and privacy-policy URL to publish: they are the public repo `HamzaAmer/omi-app` (GitHub Pages, authorized domain
+     `hamzaamer.github.io`). It holds only those two pages, not code. If the project is recreated, recreate those too.
    - Not verified against the real Google: nobody has a Google Cloud client for OMI yet (the owner must create it). All Google
      behaviour is tested against a scripted fake (`tests/Omi.Infrastructure.Tests/GoogleTests.cs`); the WPF Settings panel was built,
      not clicked.
