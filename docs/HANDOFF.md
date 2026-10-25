@@ -82,6 +82,28 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
      reminders" is still the local reminder list (`LocalScheduleIntents`) and does not include calendar events (ask "التقويم" instead); no Telegram/voice "connect Google" command
      (Settings page only).
 
+10. Web search and live information (branch `claude/live-info-f1126b`). Code: `Omi.Infrastructure/Web/` (`WebFetcher`, `LiveInfo`,
+    `WebTools`), router `Omi.Brain/LocalWebIntents.cs`, family `web` in `ToolFamilies`.
+    - Tools (all read-only, no tap): `weather`, `market_price`, `news_headlines`, `web_search`; hidden `weather_set_city`.
+      Arabic/Libyan and English phrases are routed before the model ("شن الطقس في طرابلس", "weather in Dubai tomorrow", "سعر الدولار",
+      "bitcoin price", "اخبار اليوم", "search the web for ...", "ابحث في النت عن ..."); other phrasings reach the model, which sees the
+      four tools through the `web` family.
+    - Sources, none needs a key except search: Open-Meteo forecast + geocoding (weather; Libyan/Gulf Arabic city names are mapped to the
+      right country because the geocoder returns Tripoli, Lebanon first); `open.er-api.com` (currencies incl. LYD, daily mid-market rate,
+      NOT the Libyan parallel-market rate; the answer says so); CoinGecko public API (crypto and gold; gold = PAX Gold token, about one
+      troy ounce, a world price, rate-limited); BBC Arabic / BBC World / Al Jazeera RSS (`LiveInfo.Feeds`); web search = Tavily
+      (`TAVILY_API_KEY`, free tier without a card, saved on the Settings page like the other keys and read at call time, so no restart;
+      absent = a plain "not configured" message). The default weather city is `OMI_DEFAULT_CITY` (Settings page, or "خلي مدينتي طرابلس");
+      with none the owner is asked once.
+    - Safety: `WebFetcher.AllowedHosts` is a fixed list (https, default port, no user-info, redirects never followed, 10 s timeout,
+      512 KB cap); no URL ever comes from the owner, the model or a page. Only the query text leaves the machine (search: JSON body; the key
+      goes in the Authorization header only). Fetched text is cleaned (tags, control and bidi characters, length) and every tool result
+      carries the note that it is data, not instructions. RSS is parsed with DTDs prohibited. Failures are plain Arabic/English sentences.
+    - Tests: `tests/Omi.Infrastructure.Tests/WebTests.cs` (fake HTTP: allow-list, redirect, size, timeout, parsing, injection text),
+      `tests/Omi.Brain.Tests/WebRoutingTests.cs`, and the composed-runtime catalog test in `tests/Omi.Shell.Tests/RuntimeToolCatalogTests.cs`.
+    - Not verified: nobody has a Tavily key yet; the live endpoints were only smoke-checked with `curl`, not by the app. Not done: no
+      weather in the morning brief, no weather alerts, no choice of news source by voice, no Settings-page layout work.
+
 ## Agreed priorities (owner said: do them in this order)
 
 1. ~~Stabilize: commit, fix the two failing tests~~ (done). Still open: the owner's own week of real voice use.
@@ -90,13 +112,25 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
    ~~Fix the flaky tests and add CI~~ (done; see Done 8).
 4. ~~Calendar and email = Google (Gmail + Google Calendar; not Microsoft)~~ (done; see Done 9). Still open: the owner creates the
    Google Cloud client, connects, and uses it for real.
-5. **Next: direct web search / live information** (weather, news, prices).
-6. Local model provider — **postponed until the owner's new PC**: Ollama as the last fallback in the provider chain, localhost only,
-   model from `OMI_OLLAMA_MODEL`, through the existing `OpenAiCompatibleLlmClient`.
-7. Automatic periodic encrypted backup (the `.omibackup` format that exists today, on a schedule).
-8. Vision: screenshot to a vision model, under the same approval system.
-Later: semantic search in the owner's documents, auto-update, crash reports, mobile access, permission "modes", an always-on neural
-wake word, same-breath "Hey Omi, <command>".
+5. ~~Web search and live information (weather, prices, news, search)~~ (done; see Done 10). Still open: the owner's real use, and a
+   Tavily key for web search.
+6. **Next: MCP client support.** OMI has none today. Every MCP tool must go through the existing `ToolRegistry` / approval / audit
+   pipeline, default = ask; results are data, never instructions; tools are loaded per family to respect
+   `ToolFamilies.SchemaBudgetCharacters`. Never an open skill marketplace.
+7. Owner-taught "skills": saved multi-step procedures, run through the normal approvals; never created automatically without the owner's OK.
+8. Search over past conversations (SQLite FTS5), if conversations are stored.
+9. Checkpoint/rollback before file moves and edits.
+10. Local model provider — **postponed until the owner's new PC**: Ollama as the last fallback in the provider chain, localhost only,
+    model from `OMI_OLLAMA_MODEL`, through the existing `OpenAiCompatibleLlmClient`.
+11. Automatic periodic encrypted backup (the `.omibackup` format that exists today, on a schedule).
+12. Vision: screenshot to a vision model, under the same approval system (earlier plan; not in the owner's latest order).
+Later: semantic search in the owner's documents, auto-update and crash reports, an always-on neural wake word (openWakeWord idea),
+mobile access, permission "modes", same-breath "Hey Omi, <command>".
+
+## Owner rules
+
+- **The Home page is never touched.** Do not change it and do not propose a redesign of it (not even colours). UI proposals are handled
+  by a separate session; backend tasks leave `Omi.Desktop` / XAML / the Settings UI alone.
 
 ## Known issues
 

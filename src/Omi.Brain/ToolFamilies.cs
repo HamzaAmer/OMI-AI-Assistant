@@ -115,6 +115,14 @@ public static class ToolFamilies
                 "ايميل", "ايميلات", "ايميلي", "بريد", "بريدي", "جيميل", "وارد", "inbox",
                 "email", "emails", "mail", "mails", "gmail", "unread", "reply+email|mail",
             ]),
+        new("web", "live information from the internet: weather and forecast, currency, crypto and gold prices, news headlines, web search",
+            ["weather", "market_price", "news_headlines", "web_search"],
+            [
+                "طقس", "الجو", "درجة الحرارة", "حرارة", "مطر", "امطار", "سعر الصرف", "دولار", "دينار", "يورو", "بيتكوين", "بتكوين", "ذهب", "عملة", "عملات", "اخبار", "خبر", "عناوين",
+                "ابحث+نت|انترنت|ويب|جوجل|قوقل", "دور+نت|انترنت|ويب|جوجل|قوقل",
+                "weather", "forecast", "temperature", "rain", "exchange rate", "dollar", "euro", "bitcoin", "btc", "crypto", "gold", "news", "headlines",
+                "search+web|internet|online|google", "look up", "google",
+            ]),
     ];
 
     private static readonly string[] Explanatory =

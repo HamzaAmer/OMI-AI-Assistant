@@ -153,6 +153,22 @@ public static class RuntimeComposition
         registry.Register(GoogleTools.CreateAll(google, () => schedules.Zone));
         var calendar = new GoogleTools.CalendarFeed(google);
 
+        // Live information (weather, prices, news, web search): read-only, fixed allow-listed hosts only (WebFetcher), no redirects, capped
+        // answers. The search key and the owner's default city are read at call time (the environment first, then the encrypted owner
+        // settings), so saving them on the Settings page or by voice needs no restart.
+        string? WebSetting(string name) => env(name) is { Length: > 0 } fromEnv ? fromEnv : OwnerSettings.Load(dataDirectory).GetValueOrDefault(name);
+        var web = new Omi.Infrastructure.Web.WebFetcher(Omi.Infrastructure.Web.WebFetcher.CreateClient());
+        var liveInfo = new Omi.Infrastructure.Web.LiveInfo(
+            web,
+            new Omi.Infrastructure.Web.TavilySearch(web, () => WebSetting(Omi.Infrastructure.Web.TavilySearch.KeyName)),
+            () => WebSetting("OMI_DEFAULT_CITY"));
+        registry.Register(Omi.Infrastructure.Web.WebTools.CreateAll(liveInfo, city =>
+        {
+            var saved = OwnerSettings.Load(dataDirectory).ToDictionary(p => p.Key, p => p.Value);
+            saved["OMI_DEFAULT_CITY"] = city;
+            OwnerSettings.Save(dataDirectory, saved);
+        }));
+
         // Proactivity: the owner's limits for the morning brief and heads-ups, changed only by the owner's own explicit commands. The brief
         // and the heads-ups include the Google Calendar's events once it is connected.
         var proactivity = new Proactivity(schedules);

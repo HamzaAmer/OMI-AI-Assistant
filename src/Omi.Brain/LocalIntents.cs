@@ -208,6 +208,12 @@ public sealed class LocalIntentRouter : ILocalIntentRouter
             return proactive;
         }
 
+        // Live information (weather, prices, news, web search): only the clear, fully anchored forms; everything else reaches the model.
+        if (LocalWebIntents.TryMatch(utterance, arabicInput) is { } web)
+        {
+            return web;
+        }
+
         // Scheduling ("remind me ...", "every day at ...", "cancel reminder 2") comes before memory so "ذكرني" is a reminder.
         if (LocalScheduleIntents.TryMatch(utterance, arabicInput) is { } scheduling)
         {

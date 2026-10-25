@@ -74,6 +74,21 @@ public class RuntimeToolCatalogTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void The_live_info_tools_are_in_the_composed_runtime_in_the_web_family_and_the_city_setting_is_hidden()
+    {
+        var (build, registry) = Compose();
+        using var owned = build;
+        var names = registry.LlmDefinitions.Select(t => t.Name).ToHashSet();
+
+        Assert.True(new[] { WebToolNames.Weather, WebToolNames.Price, WebToolNames.News, WebToolNames.Search }.All(names.Contains));
+        Assert.DoesNotContain(WebToolNames.SetCity, names);
+        Assert.NotNull(registry.DefinitionOf(WebToolNames.SetCity));
+        var catalog = build.Parts.Brain.ToolCatalog;
+        Assert.Equal(4, catalog.Families.Single(f => f.FamilyId == "web").ToolCount);
+        Assert.Empty(catalog.Orphans);
+    }
+
+    [Fact]
     public void Every_tool_a_family_names_exists_in_the_runtime()
     {
         var (build, registry) = Compose();

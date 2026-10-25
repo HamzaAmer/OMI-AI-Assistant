@@ -38,6 +38,8 @@ public static class OwnerSettings
         new("OMI_TELEGRAM_ALLOWED_USER_ID", "Your Telegram user id", "Telegram", Secret: false),
         new("ELEVENLABS_API_KEY", "ElevenLabs API key (speech in and out)", "Voice", Secret: true),
         new("OMI_VOICE_API_KEY", "Voice API key (OpenAI-compatible service)", "Voice", Secret: true),
+        new("TAVILY_API_KEY", "Tavily API key (web search)", "Web", Secret: true),
+        new("OMI_DEFAULT_CITY", "Default city for the weather", "Web", Secret: false),
         new("OMI_GOOGLE_CLIENT_ID", "Google OAuth client ID (Desktop app)", "Google", Secret: false),
         new("OMI_GOOGLE_CLIENT_SECRET", "Google OAuth client secret", "Google", Secret: true),
         new("OMI_GOOGLE_REFRESH_TOKEN", "Google access grant", "Google", Secret: true, Hidden: true),
