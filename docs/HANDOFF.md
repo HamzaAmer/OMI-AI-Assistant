@@ -104,6 +104,15 @@ Read this first. It is the state of the work and the agreed plan, so a new sessi
     - Not verified: nobody has a Tavily key yet; the live endpoints were only smoke-checked with `curl`, not by the app. Not done: no
       weather in the morning brief, no weather alerts, no choice of news source by voice, no Settings-page layout work.
 
+11. Windows voice and a local voice server (2026-10-25). `OMI_VOICE_TTS_PROVIDER=windows` uses the System.Speech voice (offline, no key,
+    English voices Zira/David installed here, no Arabic voice). A loopback OpenAI-compatible TTS endpoint (`OMI_VOICE_TTS_PROVIDER=local`
+    with `OMI_VOICE_BASE_URL=http://127.0.0.1:3900/v1`, e.g. VoiceStudio = github.com/debpalash/VoiceStudio) is wrapped by
+    `LocalFirstTtsProvider`: 20 s deadline, then the Windows voice, and the server is skipped for 2 minutes after a failure.
+    - Measured on this laptop (16 GB RAM, about 2 GB free, CPU only): VoiceStudio 0.5.2 needs about 5 minutes to open its API on :3900 and
+      about 9 more to load the TTS model, and one short sentence took over 170 s. It is NOT usable for live voice here; try it on the
+      new PC (GPU). Installed at `E:\Program Filesoice studio\omnivoice-studio.exe`; it opens :3900 itself when started.
+    - Not done: OMI does not start VoiceStudio by itself (pointless at that startup time); no Settings control for the Windows choice.
+
 ## Agreed priorities (owner said: do them in this order)
 
 1. ~~Stabilize: commit, fix the two failing tests~~ (done). Still open: the owner's own week of real voice use.

@@ -75,6 +75,7 @@ public sealed record VoiceProviderSettings(
 {
     public const string ElevenLabsName = "elevenlabs";
     public const string OpenAiCompatibleName = "openai-compatible";
+    public const string WindowsName = "windows";
     public const string DefaultBaseUrl = "https://api.groq.com/openai/v1";
 
     public static VoiceProviderSettings Load(Func<string, string?> env)
@@ -94,7 +95,7 @@ public sealed record VoiceProviderSettings(
             Get("OMI_VOICE_TTS_MODEL_EN") ?? "canopylabs/orpheus-v1-english");
         return new VoiceProviderSettings(
             Normalize(Get("OMI_VOICE_STT_PROVIDER")),
-            Normalize(Get("OMI_VOICE_TTS_PROVIDER")),
+            NormalizeTts(Get("OMI_VOICE_TTS_PROVIDER")),
             ElevenLabsSettings.Load(env),
             stt,
             tts,
@@ -103,6 +104,9 @@ public sealed record VoiceProviderSettings(
             Get("OMI_VOICE_TTS_VOICE_AR") ?? "abdullah",
             Get("OMI_VOICE_TTS_VOICE_EN") ?? "autumn");
     }
+
+    // The Windows voice (offline, no key) is a text-to-speech choice only.
+    private static string NormalizeTts(string? name) => name?.Trim().ToLowerInvariant() is "windows" or "system" or "sapi" ? WindowsName : Normalize(name);
 
     // ElevenLabs is the default; anything that is not a known provider name also means the default.
     private static string Normalize(string? name) => name?.Trim().ToLowerInvariant() switch

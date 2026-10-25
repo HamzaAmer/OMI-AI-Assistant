@@ -96,6 +96,11 @@ public sealed class ConfiguredTtsProvider(Func<VoiceProviderSettings> settings, 
     public string Describe()
     {
         var current = settings();
+        if (current.TtsProvider == VoiceProviderSettings.WindowsName)
+        {
+            return "windows voice (offline)";
+        }
+
         return current.TtsProvider == VoiceProviderSettings.ElevenLabsName
             ? $"elevenlabs/{current.ElevenLabs.TtsModel} ({current.ElevenLabs.OutputFormat}), voice {(current.ElevenLabs.VoiceConfigured ? "configured" : "built-in default")}, key {(current.ElevenLabs.IsConfigured ? "present" : "missing")}"
             : $"{current.Tts.Name}/{current.TtsModelEnglish}, key {(current.Tts.IsConfigured ? "present" : "missing")}";
@@ -103,6 +108,11 @@ public sealed class ConfiguredTtsProvider(Func<VoiceProviderSettings> settings, 
 
     public Task<AudioClip> SynthesizeAsync(string text, TtsOptions options, CancellationToken cancellationToken) =>
         Resolve().SynthesizeAsync(text, options, cancellationToken);
+
+    private static readonly TimeSpan LocalDeadline = TimeSpan.FromSeconds(20);
+
+    private static bool IsLoopback(string baseUrl) =>
+        Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) && (uri.IsLoopback || uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase));
 
     private ITtsProvider Resolve()
     {
@@ -114,9 +124,14 @@ public sealed class ConfiguredTtsProvider(Func<VoiceProviderSettings> settings, 
                 return known.Provider;
             }
 
-            ITtsProvider provider = current.TtsProvider == VoiceProviderSettings.ElevenLabsName
-                ? new ElevenLabsTtsProvider(http, current.ElevenLabs)
-                : new OpenAiCompatibleTtsProvider(http, current);
+            ITtsProvider provider = current.TtsProvider switch
+            {
+                VoiceProviderSettings.WindowsName => new WindowsTtsProvider(),
+                VoiceProviderSettings.ElevenLabsName => new ElevenLabsTtsProvider(http, current.ElevenLabs),
+                // A voice server on this machine may be stopped or too slow for this PC: the Windows voice is the safety net.
+                _ when IsLoopback(current.Tts.BaseUrl) => new LocalFirstTtsProvider(new OpenAiCompatibleTtsProvider(http, current), new WindowsTtsProvider(), LocalDeadline),
+                _ => new OpenAiCompatibleTtsProvider(http, current),
+            };
             _current = (current, provider);
             return provider;
         }
